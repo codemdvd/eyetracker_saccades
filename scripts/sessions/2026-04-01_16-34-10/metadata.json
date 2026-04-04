@@ -1,0 +1,26 @@
+{
+  "session_id": "2026-04-01_16-34-10",
+  "created_at_local": "2026-04-01T16:34:13",
+  "camera_index": 0,
+  "requested_width": 1280,
+  "requested_height": 720,
+  "requested_fps": 120.0,
+  "backend": "CAP_DSHOW",
+  "actual_width": 1280,
+  "actual_height": 720,
+  "reported_fps": 120.00048000192001,
+  "codec": "mp4v",
+  "mirrored_horizontally": true,
+  "output_video": "sessions\\2026-04-01_16-34-10\\video.mp4",
+  "output_frames_csv": "sessions\\2026-04-01_16-34-10\\frames.csv",
+  "protocol": {
+    "requested_screen_w": 0,
+    "requested_screen_h": 0,
+    "screen_w": 2560,
+    "screen_h": 1600,
+    "n_targets": 13,
+    "hold_s": 1.2,
+    "inter_s": 0.25,
+    "radius_px": 20
+  }
+}

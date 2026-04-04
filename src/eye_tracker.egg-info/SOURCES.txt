@@ -1,0 +1,13 @@
+README.md
+pyproject.toml
+src/eye_tracker/__init__.py
+src/eye_tracker.egg-info/PKG-INFO
+src/eye_tracker.egg-info/SOURCES.txt
+src/eye_tracker.egg-info/dependency_links.txt
+src/eye_tracker.egg-info/top_level.txt
+src/eye_tracker/capture/__init__.py
+src/eye_tracker/capture/recorder.py
+src/eye_tracker/io/__init__.py
+src/eye_tracker/io/session_layout.py
+src/eye_tracker/protocol/__init__.py
+src/eye_tracker/protocol/targets.py
