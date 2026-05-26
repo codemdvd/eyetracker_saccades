@@ -17,16 +17,19 @@ from PySide6.QtWidgets import (
     QFormLayout, QLineEdit, QMessageBox, QFileDialog, QTextEdit, QGroupBox
 )
 
-# --- Your project imports (pipelines + session/protocol) ---
 from eye_tracker.io.session_layout import create_session
 from eye_tracker.capture.recorder import SessionRecorder
+from eye_tracker.capture.camera_source import create_camera_source
 from eye_tracker.protocol.targets import run_targets_task
 
 from eye_tracker.pipelines.blinks import extract_blinks
 from eye_tracker.pipelines.pupil import extract_pupil
 from eye_tracker.pipelines.calibration import calibrate_pog
+from eye_tracker.events import extract_gaze_events
+from eye_tracker.reports import generate_session_report
 
 from session_viewer import SessionViewer
+from realtime_tracker import RealtimeTrackerWindow
 
 
 # --------- FaceMesh preview helpers ---------
@@ -54,7 +57,11 @@ class PreviewConfig:
     height: int = 720
     fps: float = 120.0
     mirror: bool = True
-    draw_landmarks: bool = False  # default OFF for speed
+    draw_landmarks: bool = False
+    camera_backend: str = "opencv"
+    daheng_exposure: float = 5000.0
+    daheng_gain: float = 12.0
+    facemesh_scale: float = 0.5  # downsample factor for FaceMesh (1.0 = full res)
 
 
 class PreviewWorker(QThread):
@@ -78,29 +85,28 @@ class PreviewWorker(QThread):
         self._stop = True
 
     def run(self):
-        cap = cv2.VideoCapture(self.cfg.camera_index, cv2.CAP_DSHOW)
-        if not cap.isOpened():
-            cap = cv2.VideoCapture(self.cfg.camera_index)
-
-        if not cap.isOpened():
-            self.status_ready.emit("ERROR: Cannot open camera")
+        source = create_camera_source(
+            backend=self.cfg.camera_backend,
+            camera_index=self.cfg.camera_index,
+            width=self.cfg.width,
+            height=self.cfg.height,
+            fps=self.cfg.fps,
+            daheng_exposure=self.cfg.daheng_exposure,
+            daheng_gain=self.cfg.daheng_gain,
+        )
+        try:
+            source.open()
+        except Exception as exc:
+            self.status_ready.emit(f"ERROR: {exc}")
             return
-
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(self.cfg.width))
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(self.cfg.height))
-        cap.set(cv2.CAP_PROP_FPS, float(self.cfg.fps))
-
-        actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-        actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-        reported_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
 
         t_prev = time.perf_counter()
         fps_smoothed = 0.0
         frame_i = 0
 
         while not self._stop:
-            ret, frame = cap.read()
-            if not ret or frame is None:
+            frame = source.read()
+            if frame is None:
                 self.status_ready.emit("FACE: LOST | (frame read failed)")
                 continue
 
@@ -115,7 +121,18 @@ class PreviewWorker(QThread):
                 frame = cv2.flip(frame, 1)
 
             h, w = frame.shape[:2]
-            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+
+            # Downsample for FaceMesh to reduce inference cost
+            scale = self.cfg.facemesh_scale
+            if scale < 1.0:
+                fm_w = max(1, int(w * scale))
+                fm_h = max(1, int(h * scale))
+                small = cv2.resize(frame, (fm_w, fm_h), interpolation=cv2.INTER_AREA)
+            else:
+                small = frame
+                fm_w, fm_h = w, h
+
+            rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
             res = self._fm.process(rgb)
 
             face_ok = False
@@ -123,23 +140,22 @@ class PreviewWorker(QThread):
                 face_ok = True
                 lm = res.multi_face_landmarks[0].landmark
 
+                # Scale landmark coords back to full-res frame
                 lx0, ly0, lx1, ly1 = bbox_from_landmarks(lm, LEFT_EYE_BOX, w, h, margin=0.35)
                 rx0, ry0, rx1, ry1 = bbox_from_landmarks(lm, RIGHT_EYE_BOX, w, h, margin=0.35)
                 cv2.rectangle(frame, (lx0, ly0), (lx1, ly1), (0, 255, 0), 2)
                 cv2.rectangle(frame, (rx0, ry0), (rx1, ry1), (0, 255, 0), 2)
 
-                if self.cfg.draw_landmarks:
-                    # To keep it responsive, draw landmarks every 2nd frame
-                    if frame_i % 2 == 0:
-                        for p in lm:
-                            x = int(p.x * w)
-                            y = int(p.y * h)
-                            if 0 <= x < w and 0 <= y < h:
-                                cv2.circle(frame, (x, y), 1, (0, 255, 255), -1)
+                if self.cfg.draw_landmarks and frame_i % 2 == 0:
+                    for p in lm:
+                        x = int(p.x * w)
+                        y = int(p.y * h)
+                        if 0 <= x < w and 0 <= y < h:
+                            cv2.circle(frame, (x, y), 1, (0, 255, 255), -1)
 
             status = (
                 f"FACE: {'OK' if face_ok else 'LOST'} | FPS~{fps_smoothed:.1f} | "
-                f"mode={actual_w}x{actual_h} | reported_fps={reported_fps:.1f}"
+                f"mode={w}x{h} | backend={self.cfg.camera_backend}"
             )
             cv2.putText(frame, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         (255, 255, 255), 2, cv2.LINE_AA)
@@ -151,7 +167,7 @@ class PreviewWorker(QThread):
 
             frame_i += 1
 
-        cap.release()
+        source.close()
         self._fm.close()
 
 
@@ -186,10 +202,15 @@ class MainWindow(QWidget):
 
         self.preview_status = QLabel("Status: idle")
 
-        self.camera_edit = QLineEdit("0")
-        self.width_edit = QLineEdit("1280")
-        self.height_edit = QLineEdit("720")
-        self.fps_edit = QLineEdit("120")
+        self.backend_box = QComboBox()
+        self.backend_box.addItems(["opencv", "daheng"])
+        self.backend_box.setCurrentIndex(1)  # default: Daheng
+        self.backend_box.currentIndexChanged.connect(self._on_backend_changed)
+
+        self.camera_edit = QLineEdit("1")
+        self.width_edit = QLineEdit("1440")
+        self.height_edit = QLineEdit("1080")
+        self.fps_edit = QLineEdit("220")
 
         self.mirror_box = QComboBox()
         self.mirror_box.addItems(["Mirror ON", "Mirror OFF"])
@@ -199,6 +220,11 @@ class MainWindow(QWidget):
         self.landmarks_box.addItems(["Landmarks OFF", "Landmarks ON"])
         self.landmarks_box.setCurrentIndex(0)
 
+        # Daheng-specific controls (shown only when backend=daheng)
+        self.daheng_exposure_edit = QLineEdit("5000.0")
+        self.daheng_gain_edit = QLineEdit("12.0")
+        self._daheng_rows: list = []  # track form rows for show/hide
+
         self.btn_preview_start = QPushButton("Start Preview")
         self.btn_preview_stop = QPushButton("Stop Preview")
         self.btn_preview_stop.setEnabled(False)
@@ -206,13 +232,18 @@ class MainWindow(QWidget):
         self.btn_preview_start.clicked.connect(self.start_preview)
         self.btn_preview_stop.clicked.connect(self.stop_preview)
 
-        preview_form = QFormLayout()
-        preview_form.addRow("Camera index:", self.camera_edit)
-        preview_form.addRow("Width:", self.width_edit)
-        preview_form.addRow("Height:", self.height_edit)
-        preview_form.addRow("FPS (request):", self.fps_edit)
-        preview_form.addRow("Mirror:", self.mirror_box)
-        preview_form.addRow("Draw landmarks:", self.landmarks_box)
+        self.preview_form = QFormLayout()
+        self.preview_form.addRow("Backend:", self.backend_box)
+        self.preview_form.addRow("Camera / device index:", self.camera_edit)
+        self.preview_form.addRow("Width:", self.width_edit)
+        self.preview_form.addRow("Height:", self.height_edit)
+        self.preview_form.addRow("FPS (request):", self.fps_edit)
+        self.preview_form.addRow("Mirror:", self.mirror_box)
+        self.preview_form.addRow("Draw landmarks:", self.landmarks_box)
+        self._exposure_label = QLabel("Daheng exposure (µs):")
+        self._gain_label = QLabel("Daheng gain (dB):")
+        self.preview_form.addRow(self._exposure_label, self.daheng_exposure_edit)
+        self.preview_form.addRow(self._gain_label, self.daheng_gain_edit)
 
         preview_btns = QHBoxLayout()
         preview_btns.addWidget(self.btn_preview_start)
@@ -220,11 +251,14 @@ class MainWindow(QWidget):
 
         preview_box = QGroupBox("Live Preview")
         pv_layout = QVBoxLayout()
-        pv_layout.addLayout(preview_form)
+        pv_layout.addLayout(self.preview_form)
         pv_layout.addLayout(preview_btns)
         pv_layout.addWidget(self.preview_status)
         pv_layout.addWidget(self.video_label)
         preview_box.setLayout(pv_layout)
+
+        # Apply initial visibility for the default backend (daheng)
+        self._on_backend_changed(1)
 
         # --- Pipeline UI ---
         self.sessions_root = QLineEdit("sessions")
@@ -266,24 +300,25 @@ class MainWindow(QWidget):
         pipe_form.addRow("Calib min conf:", self.min_conf_calib_edit)
         pipe_form.addRow("Calib degree:", self.degree_edit)
 
-        self.btn_run_protocol = QPushButton("Run protocol (record + targets)")
-        self.btn_blinks = QPushButton("Extract blinks")
-        self.btn_pupil = QPushButton("Extract pupil")
-        self.btn_calib = QPushButton("Calibrate PoG")
-        self.btn_view = QPushButton("Open Session Viewer")
+        self.btn_record_run = QPushButton("🔴  Record session + run pipeline")
+        self.btn_rerun = QPushButton("▶  Re-run pipeline (selected session)")
+        self.btn_view = QPushButton("📊  Open Session Viewer")
+        self.btn_realtime = QPushButton("👁  Open Realtime Tracker")
+
+        self.btn_record_run.clicked.connect(self.on_record_and_run)
+        self.btn_rerun.clicked.connect(self.on_rerun_pipeline)
         self.btn_view.clicked.connect(self.on_open_viewer)
+        self.btn_realtime.clicked.connect(self.on_open_realtime_tracker)
 
-        self.btn_run_protocol.clicked.connect(self.on_run_protocol)
-        self.btn_blinks.clicked.connect(self.on_extract_blinks)
-        self.btn_pupil.clicked.connect(self.on_extract_pupil)
-        self.btn_calib.clicked.connect(self.on_calibrate)
-
-        pipe_btns = QHBoxLayout()
-        pipe_btns.addWidget(self.btn_run_protocol)
-        pipe_btns.addWidget(self.btn_blinks)
-        pipe_btns.addWidget(self.btn_pupil)
-        pipe_btns.addWidget(self.btn_calib)
-        pipe_btns.addWidget(self.btn_view)
+        pipe_btns = QVBoxLayout()
+        row1 = QHBoxLayout()
+        row1.addWidget(self.btn_record_run)
+        row1.addWidget(self.btn_rerun)
+        row2 = QHBoxLayout()
+        row2.addWidget(self.btn_view)
+        row2.addWidget(self.btn_realtime)
+        pipe_btns.addLayout(row1)
+        pipe_btns.addLayout(row2)
 
         self.log_box = QTextEdit()
         self.log_box.setReadOnly(True)
@@ -304,6 +339,43 @@ class MainWindow(QWidget):
 
         self.preview_worker: Optional[PreviewWorker] = None
         self.task_worker: Optional[TaskWorker] = None
+
+    # ---------- Backend visibility ----------
+    def _on_backend_changed(self, index: int) -> None:
+        is_daheng = (self.backend_box.currentText() == "daheng")
+        self.daheng_exposure_edit.setVisible(is_daheng)
+        self._exposure_label.setVisible(is_daheng)
+        self.daheng_gain_edit.setVisible(is_daheng)
+        self._gain_label.setVisible(is_daheng)
+        # For Daheng, FPS controls the VideoWriter only (camera streams at full speed)
+        # Width/Height for Daheng are read-only — camera streams at native resolution
+        self.width_edit.setReadOnly(is_daheng)
+        self.height_edit.setReadOnly(is_daheng)
+        self.fps_edit.setEnabled(True)
+        # gxipy is 1-based; OpenCV is 0-based — set sensible defaults
+        if is_daheng and self.camera_edit.text() == "0":
+            self.camera_edit.setText("1")
+            self.width_edit.setText("1440")
+            self.height_edit.setText("1080")
+            self.fps_edit.setText("220")
+        elif not is_daheng and self.camera_edit.text() == "1":
+            self.camera_edit.setText("0")
+            self.width_edit.setText("1280")
+            self.height_edit.setText("720")
+            self.fps_edit.setText("120")
+
+    def _get_preview_config(self) -> PreviewConfig:
+        return PreviewConfig(
+            camera_index=int(self.camera_edit.text()),
+            width=int(self.width_edit.text()),
+            height=int(self.height_edit.text()),
+            fps=float(self.fps_edit.text()),
+            mirror=(self.mirror_box.currentIndex() == 0),
+            draw_landmarks=(self.landmarks_box.currentIndex() == 1),
+            camera_backend=self.backend_box.currentText(),
+            daheng_exposure=float(self.daheng_exposure_edit.text()),
+            daheng_gain=float(self.daheng_gain_edit.text()),
+        )
 
     # ---------- Logging helpers ----------
     def log(self, s: str):
@@ -327,16 +399,8 @@ class MainWindow(QWidget):
     def start_preview(self):
         if self.preview_worker is not None:
             return
-
         try:
-            cfg = PreviewConfig(
-                camera_index=int(self.camera_edit.text()),
-                width=int(self.width_edit.text()),
-                height=int(self.height_edit.text()),
-                fps=float(self.fps_edit.text()),
-                mirror=(self.mirror_box.currentIndex() == 0),
-                draw_landmarks=(self.landmarks_box.currentIndex() == 1),
-            )
+            cfg = self._get_preview_config()
         except ValueError:
             QMessageBox.warning(self, "Bad input", "Please enter valid numeric values.")
             return
@@ -385,17 +449,45 @@ class MainWindow(QWidget):
             raise RuntimeError("Select a session folder first.")
         return s
 
+    # ---------- Pipeline helpers ----------
+    def _collect_params(self) -> dict:
+        return dict(
+            camera=int(self.camera_edit.text()),
+            width=int(self.width_edit.text()),
+            height=int(self.height_edit.text()),
+            fps=float(self.fps_edit.text()),
+            hold=float(self.hold_edit.text()),
+            inter=float(self.inter_edit.text()),
+            radius=int(self.radius_edit.text()),
+            backend=self.backend_box.currentText(),
+            daheng_exposure=float(self.daheng_exposure_edit.text()),
+            daheng_gain=float(self.daheng_gain_edit.text()),
+            ear_thr=float(self.ear_thr_edit.text()),
+            min_frames=int(self.min_frames_edit.text()),
+            min_conf_pupil=float(self.min_conf_pupil_edit.text()),
+            min_conf_calib=float(self.min_conf_calib_edit.text()),
+            degree=int(self.degree_edit.text()),
+        )
+
+    def _run_full_pipeline(self, session_dir: str, p: dict, log) -> None:
+        log("[1/5] Extracting blinks...")
+        extract_blinks(session_dir=session_dir, ear_threshold=p["ear_thr"],
+                       min_frames=p["min_frames"], save_ear=True, log=log)
+        log("[2/5] Extracting pupil...")
+        extract_pupil(session_dir=session_dir, min_conf=p["min_conf_pupil"], log=log)
+        log("[3/5] Calibrating PoG...")
+        calibrate_pog(session_dir=session_dir, min_conf=p["min_conf_calib"],
+                      degree=p["degree"], log=log)
+        log("[4/5] Extracting gaze events...")
+        extract_gaze_events(session_dir=session_dir, min_conf=p["min_conf_calib"], log=log)
+        log("[5/5] Generating report...")
+        generate_session_report(session_dir=session_dir, min_conf=p["min_conf_calib"], log=log)
+
     # ---------- Pipeline actions ----------
-    def on_run_protocol(self):
+    def on_record_and_run(self):
         out_root = self.sessions_root.text().strip() or "sessions"
         try:
-            camera = int(self.camera_edit.text())
-            width = int(self.width_edit.text())
-            height = int(self.height_edit.text())
-            fps = float(self.fps_edit.text())
-            hold = float(self.hold_edit.text())
-            inter = float(self.inter_edit.text())
-            radius = int(self.radius_edit.text())
+            p = self._collect_params()
         except ValueError:
             QMessageBox.warning(self, "Bad input", "Check numeric fields.")
             return
@@ -406,87 +498,50 @@ class MainWindow(QWidget):
             log(f"[Session] {session.session_id}")
             log(f"[Path] {session.session_dir}")
 
+            cam_source = create_camera_source(
+                backend=p["backend"], camera_index=p["camera"],
+                width=p["width"], height=p["height"], fps=p["fps"],
+                daheng_exposure=p["daheng_exposure"], daheng_gain=p["daheng_gain"],
+            )
             rec = SessionRecorder(
                 session_id=session.session_id,
                 video_path=session.video_path,
                 frames_csv_path=session.frames_csv_path,
-                camera_index=camera,
-                width=width,
-                height=height,
-                fps=fps,
-                mirror=True,
+                camera_index=p["camera"], width=p["width"], height=p["height"],
+                fps=p["fps"], mirror=True, camera_source=cam_source,
             )
-            log("[Protocol] Starting recorder...")
+            log(f"[Record] Starting (backend={p['backend']})...")
             rec.start()
 
             log("[Protocol] Running targets (SPACE to start, ESC to abort)...")
             protocol_info = run_targets_task(
                 targets_csv_path=session.targets_csv_path,
-                screen_w=0,
-                screen_h=0,
-                hold_s=hold,
-                inter_s=inter,
-                radius_px=radius,
+                screen_w=0, screen_h=0,
+                hold_s=p["hold"], inter_s=p["inter"], radius_px=p["radius"],
                 full_screen=True,
             )
 
-            log("[Protocol] Stopping recorder...")
+            log("[Record] Stopping...")
             rec.stop()
+            rec.write_metadata(session.metadata_json_path,
+                               extra={"protocol": {"name": "13-point targets", **protocol_info}})
+            log("[Record] Done. Running pipeline...")
 
-            rec.write_metadata(
-                session.metadata_json_path,
-                extra={"protocol": {"name": "13-point targets", **protocol_info}},
-            )
-            log("[Protocol] Wrote video/frames/targets/metadata.")
-            # Update selected session in GUI (safe because Qt signals run in UI thread; we do direct set after task ends)
             self.session_path.setText(str(session.session_dir))
+            self._run_full_pipeline(str(session.session_dir), p, log)
 
         self.start_task(task)
 
-    def on_extract_blinks(self):
+    def on_rerun_pipeline(self):
         try:
             session_dir = self._get_session_dir()
-            ear_thr = float(self.ear_thr_edit.text())
-            min_frames = int(self.min_frames_edit.text())
+            p = self._collect_params()
         except Exception as e:
             QMessageBox.warning(self, "Input error", str(e))
             return
 
         def task(log):
-            extract_blinks(
-                session_dir=session_dir,
-                ear_threshold=ear_thr,
-                min_frames=min_frames,
-                save_ear=True,
-                log=log,
-            )
-
-        self.start_task(task)
-
-    def on_extract_pupil(self):
-        try:
-            session_dir = self._get_session_dir()
-            min_conf = float(self.min_conf_pupil_edit.text())
-        except Exception as e:
-            QMessageBox.warning(self, "Input error", str(e))
-            return
-
-        def task(log):
-            extract_pupil(session_dir=session_dir, min_conf=min_conf, log=log)
-
-        self.start_task(task)
-
-    def on_calibrate(self):
-        try:
-            session_dir = self._get_session_dir()
-            min_conf = float(self.min_conf_calib_edit.text())
-            degree = int(self.degree_edit.text())
-        except Exception as e:
-            QMessageBox.warning(self, "Input error", str(e))
-            return
-
-        def task(log):
-            calibrate_pog(session_dir=session_dir, min_conf=min_conf, degree=degree, log=log)
+            self._run_full_pipeline(session_dir, p, log)
 
         self.start_task(task)
 
@@ -502,6 +557,29 @@ class MainWindow(QWidget):
         self.viewer = SessionViewer(session_dir=session_dir)
         self.viewer.resize(1400, 800)
         self.viewer.show()
+
+    def on_open_realtime_tracker(self):
+        session_dir = self.session_path.text().strip()
+        if not session_dir:
+            QMessageBox.warning(self, "No session", "Select a calibrated session first.")
+            return
+        calibration_json = Path(session_dir) / "calibration.json"
+        if not calibration_json.exists():
+            QMessageBox.warning(self, "No calibration", "Run Calibrate PoG for this session first.")
+            return
+
+        self.realtime_window = RealtimeTrackerWindow(
+            session_dir=session_dir,
+            camera_index=int(self.camera_edit.text()),
+            width=int(self.width_edit.text()),
+            height=int(self.height_edit.text()),
+            fps=float(self.fps_edit.text()),
+            camera_backend=self.backend_box.currentText(),
+            daheng_exposure=float(self.daheng_exposure_edit.text()),
+            daheng_gain=float(self.daheng_gain_edit.text()),
+        )
+        self.realtime_window.resize(1500, 820)
+        self.realtime_window.show()
 
 
 def main():

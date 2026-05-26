@@ -10,6 +10,10 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 import cv2
+import pandas as pd
+
+from eye_tracker.analysis import summarize_capture_timing
+from eye_tracker.capture.camera_source import CameraSource, OpenCVCameraSource
 
 
 @dataclass
@@ -28,22 +32,6 @@ class RecorderMetadata:
     mirrored_horizontally: bool
     output_video: str
     output_frames_csv: str
-
-
-def _open_camera(camera_index: int, width: int, height: int, fps: float) -> Tuple[cv2.VideoCapture, str]:
-    # CAP_DSHOW is usually best on Windows for UVC
-    cap = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-    backend = "CAP_DSHOW"
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(camera_index)
-        backend = "DEFAULT"
-    if not cap.isOpened():
-        raise RuntimeError(f"Failed to open camera index {camera_index}.")
-
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, float(width))
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, float(height))
-    cap.set(cv2.CAP_PROP_FPS, float(fps))
-    return cap, backend
 
 
 def _make_writer(out_path: Path, width: int, height: int, fps: float) -> Tuple[cv2.VideoWriter, str, Path]:
@@ -66,9 +54,13 @@ def _make_writer(out_path: Path, width: int, height: int, fps: float) -> Tuple[c
 class SessionRecorder:
     """
     Records:
-      - video (mirrored horizontally)
+      - video (optionally mirrored horizontally)
       - frames.csv with perf_counter timestamps
       - metadata.json (written by caller after stop)
+
+    Pass a pre-configured CameraSource via `camera_source` to use any backend.
+    If camera_source is None, an OpenCVCameraSource is created from the
+    camera_index / width / height / fps parameters (backward-compatible).
     """
 
     def __init__(
@@ -81,6 +73,7 @@ class SessionRecorder:
         height: int = 720,
         fps: float = 120.0,
         mirror: bool = True,
+        camera_source: Optional[CameraSource] = None,
     ) -> None:
         self.session_id = session_id
         self.video_path = video_path
@@ -91,24 +84,22 @@ class SessionRecorder:
         self.req_fps = fps
         self.mirror = mirror
 
+        self._source: CameraSource = camera_source or OpenCVCameraSource(
+            camera_index=camera_index, width=width, height=height, fps=fps
+        )
+
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
-
         self.metadata: Optional[RecorderMetadata] = None
 
     def start(self) -> None:
         if self._thread is not None:
             raise RuntimeError("Recorder already started.")
 
-        cap, backend = _open_camera(self.camera_index, self.req_w, self.req_h, self.req_fps)
+        self._source.open()
 
-        actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        reported_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-
-        writer, codec, final_video_path = _make_writer(self.video_path, actual_w, actual_h, self.req_fps)
-
-        # Store metadata skeleton
+        # Metadata placeholder — actual_width/height/codec/output_video are filled
+        # lazily on the first frame because Daheng resolution is only known then.
         self.metadata = RecorderMetadata(
             session_id=self.session_id,
             created_at_local=datetime.now().isoformat(timespec="seconds"),
@@ -116,43 +107,70 @@ class SessionRecorder:
             requested_width=self.req_w,
             requested_height=self.req_h,
             requested_fps=self.req_fps,
-            backend=backend,
-            actual_width=actual_w,
-            actual_height=actual_h,
-            reported_fps=reported_fps,
-            codec=codec,
+            backend=self._source.backend_name,
+            actual_width=0,
+            actual_height=0,
+            reported_fps=self._source.reported_fps,
+            codec="",
             mirrored_horizontally=self.mirror,
-            output_video=str(final_video_path),
+            output_video=str(self.video_path),
             output_frames_csv=str(self.frames_csv_path),
         )
 
+        source = self._source
+        mirror = self.mirror
+        stop_event = self._stop
+        frames_csv_path = self.frames_csv_path
+        video_path = self.video_path
+        req_fps = self.req_fps
+        metadata = self.metadata  # mutable dataclass reference
+
         def _run() -> None:
-            with self.frames_csv_path.open("w", newline="", encoding="utf-8") as f_csv:
+            writer = None
+            actual_w = 0
+            actual_h = 0
+
+            with frames_csv_path.open("w", newline="", encoding="utf-8") as f_csv:
                 w_csv = csv.writer(f_csv)
                 w_csv.writerow(["frame_id", "t_capture_s", "t_wall_iso", "dropped_est"])
 
                 frame_id = 0
-                while not self._stop.is_set():
-                    ret, frame = cap.read()
+                while not stop_event.is_set():
+                    frame = source.read()
                     t_cap = time.perf_counter()
 
-                    if not ret or frame is None:
-                        w_csv.writerow([frame_id, f"{t_cap:.6f}", datetime.now().isoformat(timespec="milliseconds"), 1])
+                    if frame is None:
+                        w_csv.writerow(
+                            [frame_id, f"{t_cap:.6f}", datetime.now().isoformat(timespec="milliseconds"), 1]
+                        )
                         frame_id += 1
                         continue
 
-                    if self.mirror:
+                    if mirror:
                         frame = cv2.flip(frame, 1)
+
+                    if writer is None:
+                        actual_h, actual_w = frame.shape[:2]
+                        writer, codec, final_video_path = _make_writer(
+                            video_path, actual_w, actual_h, req_fps
+                        )
+                        metadata.actual_width = actual_w
+                        metadata.actual_height = actual_h
+                        metadata.codec = codec
+                        metadata.output_video = str(final_video_path)
 
                     if frame.shape[1] != actual_w or frame.shape[0] != actual_h:
                         frame = cv2.resize(frame, (actual_w, actual_h), interpolation=cv2.INTER_AREA)
 
                     writer.write(frame)
-                    w_csv.writerow([frame_id, f"{t_cap:.6f}", datetime.now().isoformat(timespec="milliseconds"), 0])
+                    w_csv.writerow(
+                        [frame_id, f"{t_cap:.6f}", datetime.now().isoformat(timespec="milliseconds"), 0]
+                    )
                     frame_id += 1
 
-            writer.release()
-            cap.release()
+            if writer is not None:
+                writer.release()
+            source.close()
 
         self._thread = threading.Thread(target=_run, daemon=True)
         self._thread.start()
@@ -166,5 +184,10 @@ class SessionRecorder:
         if self.metadata is None:
             raise RuntimeError("Recorder metadata is not available (did you call start?).")
         payload = asdict(self.metadata)
+        if self.frames_csv_path.exists():
+            try:
+                payload["capture"] = summarize_capture_timing(pd.read_csv(self.frames_csv_path))
+            except Exception:
+                payload["capture"] = {"error": "failed_to_summarize_capture_timing"}
         payload.update(extra)
         metadata_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

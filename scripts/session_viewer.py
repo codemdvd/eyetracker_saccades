@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from eye_tracker.vision.eye_roi import FaceMeshEyeROI
+from eye_tracker.analysis import VALIDATION_PHASE, ensure_targets_phase
 
 
 def cv_to_qimage(bgr: np.ndarray) -> QImage:
@@ -49,10 +50,11 @@ class ScreenView(QWidget):
 
         self.active_target_x: Optional[float] = None
         self.active_target_y: Optional[float] = None
+        self.active_target_phase: Optional[str] = None
         self.err_px: Optional[float] = None
 
     def set_targets(self, df_targets: Optional[pd.DataFrame]) -> None:
-        self.targets = df_targets
+        self.targets = ensure_targets_phase(df_targets) if df_targets is not None else None
         if df_targets is not None and len(df_targets) > 0:
             self.screen_w = int(df_targets["screen_w"].iloc[0])
             self.screen_h = int(df_targets["screen_h"].iloc[0])
@@ -67,10 +69,11 @@ class ScreenView(QWidget):
         self.update()
 
     def set_active_target(
-        self, x: Optional[float], y: Optional[float], err_px: Optional[float]
+        self, x: Optional[float], y: Optional[float], phase: Optional[str], err_px: Optional[float]
     ) -> None:
         self.active_target_x = x
         self.active_target_y = y
+        self.active_target_phase = phase
         self.err_px = err_px
         self.update()
 
@@ -107,11 +110,13 @@ class ScreenView(QWidget):
 
         # all targets (grey)
         if self.targets is not None:
-            p.setPen(QPen(Qt.gray, 2))
             for _, row in self.targets.iterrows():
                 tx = float(row["x_px"])
                 ty = float(row["y_px"])
+                phase = str(row.get("phase", "calib"))
                 px, py = map_xy(tx, ty)
+                color = Qt.darkGreen if phase == VALIDATION_PHASE else Qt.gray
+                p.setPen(QPen(color, 2))
                 p.drawEllipse(int(px) - 5, int(py) - 5, 10, 10)
 
         # PoG (red)
@@ -130,7 +135,8 @@ class ScreenView(QWidget):
         # active target (blue)
         if self.active_target_x is not None and self.active_target_y is not None:
             txp, typ = map_xy(float(self.active_target_x), float(self.active_target_y))
-            p.setPen(QPen(Qt.blue, 3))
+            color = Qt.darkGreen if self.active_target_phase == VALIDATION_PHASE else Qt.blue
+            p.setPen(QPen(color, 3))
             p.drawEllipse(int(txp) - 8, int(typ) - 8, 16, 16)
             p.drawLine(int(txp) - 10, int(typ), int(txp) + 10, int(typ))
             p.drawLine(int(txp), int(typ) - 10, int(txp), int(typ) + 10)
@@ -143,6 +149,7 @@ class ScreenView(QWidget):
             and self.pog_y is not None
             and np.isfinite(self.pog_x)
             and np.isfinite(self.pog_y)
+            and self.active_target_phase == VALIDATION_PHASE
         ):
             px, py = map_xy(float(self.pog_x), float(self.pog_y))
             txp, typ = map_xy(float(self.active_target_x), float(self.active_target_y))
@@ -250,6 +257,7 @@ class SessionViewer(QWidget):
         self.pupil_df: Optional[pd.DataFrame] = None
         self.pog_df: Optional[pd.DataFrame] = None
         self.targets_df: Optional[pd.DataFrame] = None
+        self.quality_df: Optional[pd.DataFrame] = None
 
         self.fm_roi = FaceMeshEyeROI()
 
@@ -295,6 +303,7 @@ class SessionViewer(QWidget):
         self.pupil_df = None
         self.pog_df = None
         self.targets_df = None
+        self.quality_df = None
 
         p = session_dir / "pupil.csv"
         if p.exists():
@@ -306,7 +315,11 @@ class SessionViewer(QWidget):
 
         t = session_dir / "targets.csv"
         if t.exists():
-            self.targets_df = pd.read_csv(t)
+            self.targets_df = ensure_targets_phase(pd.read_csv(t))
+
+        q = session_dir / "quality.csv"
+        if q.exists():
+            self.quality_df = pd.read_csv(q)
         self.screen_view.set_targets(self.targets_df)
 
         n = min(n_video if n_video > 0 else len(self.frames_df), len(self.frames_df))
@@ -315,7 +328,9 @@ class SessionViewer(QWidget):
 
         self.info.setText(
             f"Session: {session_dir.name} | frames(video)={n_video} | frames(csv)={len(self.frames_df)} | "
-            f"pupil={'yes' if self.pupil_df is not None else 'no'} | pog={'yes' if self.pog_df is not None else 'no'}"
+            f"pupil={'yes' if self.pupil_df is not None else 'no'} | "
+            f"pog={'yes' if self.pog_df is not None else 'no'} | "
+            f"quality={'yes' if self.quality_df is not None else 'no'}"
         )
         self.render_frame(0)
 
@@ -341,16 +356,33 @@ class SessionViewer(QWidget):
     def on_seek(self, i: int) -> None:
         self.render_frame(i)
 
-    def get_active_target(self, t_capture: float) -> Tuple[Optional[float], Optional[float]]:
-        """Return (x_px, y_px) of the active target at time t_capture."""
+    def get_active_target(self, t_capture: float):
         if self.targets_df is None:
-            return None, None
+            return None, None, None, None
         df = self.targets_df
         hit = df[(df["t_start_s"] <= t_capture) & (t_capture <= df["t_end_s"])]
         if len(hit) == 0:
-            return None, None
+            return None, None, None, None
         row = hit.iloc[0]
-        return float(row["x_px"]), float(row["y_px"])
+        tx = float(row["x_px"])
+        ty = float(row["y_px"])
+        phase = str(row.get("phase", "calib"))
+        tid = int(row.get("target_id", -1))
+        return tx, ty, phase, tid
+
+    def _set_saved_roi_overlay(self, frame: np.ndarray, pupil_row: Optional[pd.Series]) -> None:
+        if pupil_row is None:
+            return
+        keys = ["eye_x0", "eye_y0", "eye_w", "eye_h"]
+        if not all(pd.notna(pupil_row.get(k)) for k in keys):
+            return
+        x0 = int(float(pupil_row["eye_x0"]))
+        y0 = int(float(pupil_row["eye_y0"]))
+        w = int(float(pupil_row["eye_w"]))
+        h = int(float(pupil_row["eye_h"]))
+        if w <= 0 or h <= 0:
+            return
+        cv2.rectangle(frame, (x0, y0), (x0 + w, y0 + h), (0, 200, 255), 2)
 
     def _set_roi_preview(self, label: QLabel, eye_roi, pupil_xy_full: Optional[Tuple[float, float]]) -> None:
         if eye_roi is None:
@@ -403,21 +435,31 @@ class SessionViewer(QWidget):
         # Pupil from pupil.csv (full-frame coords)
         pupil_xy_full: Optional[Tuple[float, float]] = None
         pupil_eye: Optional[str] = None
+        selected_eye: Optional[str] = None
         pupil_conf: Optional[float] = None
         pupil_ok = 0
+        pupil_u = None
+        pupil_v = None
+        pupil_row: Optional[pd.Series] = None
 
         if self.pupil_df is not None and int(i) < len(self.pupil_df):
             row = self.pupil_df.iloc[int(i)]
+            pupil_row = row
             pupil_ok = int(row.get("ok", 0))
             pupil_eye = row.get("eye", None)
+            selected_eye = row.get("selected_eye", pupil_eye)
             pupil_conf = float(row.get("conf", 0.0)) if pd.notna(row.get("conf", None)) else 0.0
+            pupil_u = float(row["pupil_u"]) if pd.notna(row.get("pupil_u")) else None
+            pupil_v = float(row["pupil_v"]) if pd.notna(row.get("pupil_v")) else None
 
             if (
                 pupil_ok == 1
                 and pd.notna(row.get("pupil_x"))
                 and pd.notna(row.get("pupil_y"))
-            ):
+                ):
                 pupil_xy_full = (float(row["pupil_x"]), float(row["pupil_y"]))
+
+        self._set_saved_roi_overlay(frame, pupil_row)
 
         # Video overlay: pupil point
         if self.chk_pupil.isChecked():
@@ -427,7 +469,7 @@ class SessionViewer(QWidget):
                 cv2.circle(frame, (x, y), 6, (0, 0, 255), -1)
                 cv2.putText(
                     frame,
-                    f"pupil conf={pupil_conf:.2f} eye={pupil_eye}",
+                    f"pupil conf={pupil_conf:.2f} eye={pupil_eye} selected={selected_eye}",
                     (10, 60),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.7,
@@ -438,7 +480,7 @@ class SessionViewer(QWidget):
             else:
                 cv2.putText(
                     frame,
-                    "pupil: not found",
+                    f"pupil: not found selected={selected_eye}",
                     (10, 60),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.7,
@@ -473,8 +515,20 @@ class SessionViewer(QWidget):
             cv2.LINE_AA,
         )
 
+        if pupil_u is not None and pupil_v is not None:
+            cv2.putText(
+                frame,
+                f"pupil_u={pupil_u:.3f} pupil_v={pupil_v:.3f}",
+                (10, 120),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+
         # Active target and PoG/error
-        tx, ty = self.get_active_target(t_capture)
+        tx, ty, phase, tid = self.get_active_target(t_capture)
 
         cur_pog_x = None
         cur_pog_y = None
@@ -483,20 +537,47 @@ class SessionViewer(QWidget):
         if self.chk_pog.isChecked() and self.pog_df is not None and int(i) < len(self.pog_df):
             pr = self.pog_df.iloc[int(i)]
             ok = int(pr.get("ok", 0))
-            if ok == 1 and pd.notna(pr.get("pog_x")) and pd.notna(pr.get("pog_y")):
-                cur_pog_x = float(pr["pog_x"])
-                cur_pog_y = float(pr["pog_y"])
-                if tx is not None and ty is not None:
+            pog_x_key = "pog_x_display" if pd.notna(pr.get("pog_x_display")) else "pog_x"
+            pog_y_key = "pog_y_display" if pd.notna(pr.get("pog_y_display")) else "pog_y"
+            if ok == 1 and pd.notna(pr.get(pog_x_key)) and pd.notna(pr.get(pog_y_key)):
+                cur_pog_x = float(pr[pog_x_key])
+                cur_pog_y = float(pr[pog_y_key])
+                if tx is not None and ty is not None and phase == VALIDATION_PHASE:
                     err_px = float(np.hypot(cur_pog_x - tx, cur_pog_y - ty))
+                else:
+                    err_px = None
 
         self.screen_view.set_pog(cur_pog_x, cur_pog_y)
-        self.screen_view.set_active_target(tx, ty, err_px)
+        self.screen_view.set_active_target(tx, ty, phase, err_px)
 
         if tx is not None and ty is not None and err_px is not None:
             cv2.putText(
                 frame,
                 f"target err={err_px:.1f}px",
-                (10, 120),
+                (10, 150),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+
+        quality_reason = None
+        quality_ok = None
+        if self.quality_df is not None and int(i) < len(self.quality_df):
+            qr = self.quality_df.iloc[int(i)]
+            quality_ok = int(qr.get("quality_ok", 0))
+            quality_reason = str(qr.get("quality_reason", "unknown"))
+        elif self.pog_df is not None and int(i) < len(self.pog_df):
+            qr = self.pog_df.iloc[int(i)]
+            quality_ok = int(qr.get("ok", 0))
+            quality_reason = str(qr.get("quality_reason", "unknown"))
+
+        if quality_reason is not None:
+            cv2.putText(
+                frame,
+                f"quality={'OK' if quality_ok == 1 else 'BAD'} reason={quality_reason} phase={phase}",
+                (10, 180),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7,
                 (255, 255, 255),

@@ -14,6 +14,7 @@ class TargetPoint:
     target_id: int
     x_px: int
     y_px: int
+    phase: str  # "calib" or "val"
 
 
 def thirteen_point_layout(screen_w: int, screen_h: int) -> List[TargetPoint]:
@@ -27,7 +28,8 @@ def thirteen_point_layout(screen_w: int, screen_h: int) -> List[TargetPoint]:
     ]
     pts: List[TargetPoint] = []
     for i, (nx, ny) in enumerate(norm, start=1):
-        pts.append(TargetPoint(i, int(nx * screen_w), int(ny * screen_h)))
+        phase = "calib" if i <= 9 else "val"
+        pts.append(TargetPoint(i, int(nx * screen_w), int(ny * screen_h), phase))
     return pts
 
 
@@ -37,36 +39,33 @@ def run_targets_task(
     screen_h: int,
     hold_s: float = 1.2,
     inter_s: float = 0.25,
-    radius_px: int = 10,
+    radius_px: int = 20,
     full_screen: bool = True,
 ) -> dict:
     """
     Shows 13 targets and writes targets.csv with perf_counter timestamps:
-      target_id, t_start_s, t_end_s, x_px, y_px, screen_w, screen_h
+    target_id, phase, t_start_s, t_end_s, x_px, y_px, screen_w, screen_h
     """
     pygame.init()
     try:
         flags = pygame.FULLSCREEN if full_screen else 0
-
-        # IMPORTANT: (0,0) lets pygame pick the real fullscreen size (handles DPI scaling)
-        screen = pygame.display.set_mode((0, 0), flags)
+        screen = pygame.display.set_mode((0, 0), flags)  # (0,0) => real fullscreen (DPI-safe)
         real_w, real_h = screen.get_size()
 
         pygame.display.set_caption("Calibration targets (13-point)")
         clock = pygame.time.Clock()
 
-        bg = (255, 255, 255)
-        dot = (220, 0, 0)
-        text = (0, 0, 0)
+        bg = (255, 255, 255)  # white
+        dot = (220, 0, 0)     # red
+        text = (0, 0, 0)      # black
 
         points = thirteen_point_layout(real_w, real_h)
 
         with targets_csv_path.open("w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            # Correct CSV header:
-            w.writerow(["target_id", "t_start_s", "t_end_s", "x_px", "y_px", "screen_w", "screen_h"])
+            w.writerow(["target_id", "phase", "t_start_s", "t_end_s", "x_px", "y_px", "screen_w", "screen_h"])
 
-            # Start message (centered using the REAL size)
+            # Start message
             font = pygame.font.SysFont(None, 48)
             msg = font.render("Look at the dot. Press SPACE to start.", True, text)
             screen.fill(bg)
@@ -109,12 +108,11 @@ def run_targets_task(
                     pygame.draw.circle(screen, dot, (p.x_px, p.y_px), radius_px)
                     pygame.display.flip()
                     clock.tick(240)
-
                 t_end = time.perf_counter()
-                # Save REAL screen size used for rendering (not the requested 2560x1600)
-                w.writerow([p.target_id, f"{t_start:.6f}", f"{t_end:.6f}", p.x_px, p.y_px, real_w, real_h])
 
-        # End screen (centered)
+                w.writerow([p.target_id, p.phase, f"{t_start:.6f}", f"{t_end:.6f}", p.x_px, p.y_px, real_w, real_h])
+
+        # End screen
         font = pygame.font.SysFont(None, 48)
         msg = font.render("Done. Press ESC to close.", True, text)
         screen.fill(bg)
@@ -132,12 +130,11 @@ def run_targets_task(
             clock.tick(60)
 
         return {
-            # Return both the requested and the real size (useful for logs/metadata)
-            "requested_screen_w": screen_w,
-            "requested_screen_h": screen_h,
             "screen_w": real_w,
             "screen_h": real_h,
             "n_targets": len(points),
+            "n_calib": sum(1 for p in points if p.phase == "calib"),
+            "n_val": sum(1 for p in points if p.phase == "val"),
             "hold_s": hold_s,
             "inter_s": inter_s,
             "radius_px": radius_px,

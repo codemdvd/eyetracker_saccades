@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -23,6 +23,35 @@ def _circularity(cnt: np.ndarray) -> float:
     return float(4.0 * np.pi * area / (per * per))
 
 
+def _remove_glints(gray: np.ndarray) -> np.ndarray:
+    """Inpaint corneal glints using contour size to distinguish them from sclera.
+
+    A glint is a *small* bright spot (< 1.5 % of ROI area).
+    The sclera is a *large* bright region and must not be touched.
+    Threshold 200 handles mp4v-compressed frames where raw 255 glints
+    end up at 200-220 after codec round-trip.
+    """
+    roi_area = float(gray.shape[0] * gray.shape[1])
+    max_glint_area = max(8.0, 0.015 * roi_area)  # glint < 1.5 % of ROI
+
+    bright = (gray >= 200).astype(np.uint8) * 255
+    cnts, _ = cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    glint_mask = np.zeros(gray.shape, dtype=np.uint8)
+    found = False
+    for cnt in cnts:
+        area = cv2.contourArea(cnt)
+        if 4.0 <= area <= max_glint_area:
+            cv2.drawContours(glint_mask, [cnt], -1, 255, -1)
+            found = True
+
+    if not found:
+        return gray
+
+    glint_mask = cv2.dilate(glint_mask, np.ones((5, 5), np.uint8))
+    return cv2.inpaint(gray, glint_mask, inpaintRadius=5, flags=cv2.INPAINT_TELEA)
+
+
 def detect_pupil_center(roi_bgr: np.ndarray) -> Optional[PupilResult]:
     """
     Baseline pupil detector:
@@ -33,6 +62,7 @@ def detect_pupil_center(roi_bgr: np.ndarray) -> Optional[PupilResult]:
         return None
 
     gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
+    gray = _remove_glints(gray)
     gray = cv2.GaussianBlur(gray, (7, 7), 0)
 
     # Robust threshold: use percentile to adapt to lighting

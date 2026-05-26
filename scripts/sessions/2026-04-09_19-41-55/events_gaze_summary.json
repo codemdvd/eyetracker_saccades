@@ -1,0 +1,14 @@
+{
+  "n_fixations": 15,
+  "n_saccades": 80,
+  "n_microsaccades": 7,
+  "settings": {
+    "velocity_threshold_px_s": 1500.0,
+    "min_fixation_ms": 60.0,
+    "min_saccade_ms": 10.0,
+    "microsaccade_lambda": 6.0,
+    "microsaccade_min_duration_ms": 8.0,
+    "microsaccade_max_amplitude_roi": 0.08,
+    "min_conf": 0.3
+  }
+}

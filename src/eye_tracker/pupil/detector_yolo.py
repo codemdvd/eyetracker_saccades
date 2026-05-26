@@ -13,7 +13,7 @@ class YoloPupilOut:
     cx: float        # center x in ROI pixels
     cy: float        # center y in ROI pixels
     conf: float      # 0..1
-    area: float      # mask area in pixels
+    area: float      # mask area in ROI pixels^2
 
 
 class PupilDetectorYoloSeg:
@@ -21,56 +21,42 @@ class PupilDetectorYoloSeg:
     YOLOv8-seg pupil detector on eye ROI.
 
     Expected model:
-      - segmentation model trained to output one class: 'pupil'
-      - inference on small ROI images (e.g., 200x120..320x320)
+      - segmentation model trained to detect one class: 'pupil'
+      - trained on images resized to train_imgsz x train_imgsz (default 640, Roboflow default)
     """
 
     def __init__(
         self,
         weights_path: str,
-        imgsz: int = 256,
+        train_imgsz: int = 640,  # size Roboflow used during training
         conf: float = 0.25,
         iou: float = 0.5,
-        device: str = "0",   # GPU 0
-        half: bool = True,
+        device: str = "cpu",
+        half: bool = False,
     ) -> None:
         self.model = YOLO(weights_path)
-        self.imgsz = imgsz
+        self.train_imgsz = train_imgsz
         self.conf = conf
         self.iou = iou
         self.device = device
         self.half = half
 
-    @staticmethod
-    def _mask_to_center(mask: np.ndarray) -> Optional[Tuple[float, float, float]]:
-        """
-        mask: HxW uint8 (0/1) or 0..255
-        Returns (cx, cy, area) in ROI pixel coords.
-        """
-        if mask.dtype != np.uint8:
-            mask = mask.astype(np.uint8)
-        if mask.max() > 1:
-            mask = (mask > 0).astype(np.uint8)
-
-        area = float(mask.sum())
-        if area < 10:  # too small -> unreliable
-            return None
-
-        ys, xs = np.nonzero(mask)
-        cx = float(xs.mean())
-        cy = float(ys.mean())
-        return cx, cy, area
-
     def detect(self, roi_bgr: np.ndarray) -> Optional[YoloPupilOut]:
         if roi_bgr is None or roi_bgr.size == 0:
             return None
 
-        # YOLO expects RGB (it can handle BGR too, but keep consistent)
-        roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
+        orig_h, orig_w = roi_bgr.shape[:2]
+
+        # Resize to train_imgsz x train_imgsz — matches how Roboflow prepared training images.
+        # Using INTER_CUBIC for upsampling tiny ROI crops.
+        roi_resized = cv2.resize(
+            roi_bgr, (self.train_imgsz, self.train_imgsz), interpolation=cv2.INTER_CUBIC
+        )
+        roi_rgb = cv2.cvtColor(roi_resized, cv2.COLOR_BGR2RGB)
 
         results = self.model.predict(
             roi_rgb,
-            imgsz=self.imgsz,
+            imgsz=self.train_imgsz,
             conf=self.conf,
             iou=self.iou,
             device=self.device,
@@ -83,22 +69,28 @@ class PupilDetectorYoloSeg:
 
         r = results[0]
 
-        # Need masks for seg
         if r.masks is None or r.boxes is None or len(r.boxes) == 0:
             return None
 
-        # Choose best detection by confidence
+        # Best detection by confidence
         confs = r.boxes.conf.detach().cpu().numpy()
         best_i = int(np.argmax(confs))
         best_conf = float(confs[best_i])
 
-        # masks.data: [N, H, W] float tensor (0/1)
-        masks = r.masks.data.detach().cpu().numpy()
-        best_mask = masks[best_i]  # HxW, float
-
-        center = self._mask_to_center(best_mask)
-        if center is None:
+        # r.masks.xy: polygon points in the resized input image space (train_imgsz x train_imgsz).
+        # Map back to original ROI pixel coords.
+        pts = r.masks.xy[best_i]  # shape [M, 2], in train_imgsz space
+        if len(pts) < 3:
             return None
-        cx, cy, area = center
+
+        cx_scaled = float(pts[:, 0].mean())
+        cy_scaled = float(pts[:, 1].mean())
+        cx = cx_scaled / self.train_imgsz * orig_w
+        cy = cy_scaled / self.train_imgsz * orig_h
+
+        # Approximate mask area in original ROI pixels
+        scale = (orig_w * orig_h) / (self.train_imgsz ** 2)
+        area_scaled = float(cv2.contourArea(pts.astype(np.float32)))
+        area = area_scaled * scale
 
         return YoloPupilOut(cx=cx, cy=cy, conf=best_conf, area=area)

@@ -1,2 +1,44 @@
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyc.*
+*.pyo
+
+# Package build artifacts
+*.egg-info/
+dist/
+build/
+
+# Environment
 .venv
 .env
+
+# Session videos (large binary, ~5-110 MB each)
+scripts/sessions/*/video.mp4
+
+# Session reports (generated output)
+scripts/sessions/*/report/
+
+# Temporary debug images
+scripts/sessions/*/*.png
+left_roi_sample.png
+right_roi_sample.png
+
+# YOLO training outputs (model weights, logs, plots)
+runs/
+
+# Exported ROI crops (regenerable via export_roi_dataset.py)
+dataset/
+
+# Daheng camera SDK (third-party, not project code)
+gxipy/
+
+# YOLO pretrained weights (downloaded automatically by ultralytics)
+*.pt
+yolo8_seg/
+
+# Temp directories
+temp_pycache/
+
+# Claude internal
+CLAUDE_PROJECT_CONTEXT.md

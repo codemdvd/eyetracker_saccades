@@ -1,0 +1,42 @@
+{
+  "session_id": "2026-05-13_18-09-00",
+  "created_at_local": "2026-05-13T18:09:00",
+  "camera_index": 1,
+  "requested_width": 1440,
+  "requested_height": 1080,
+  "requested_fps": 220.0,
+  "backend": "daheng/gxipy",
+  "actual_width": 1440,
+  "actual_height": 1080,
+  "reported_fps": 0.0,
+  "codec": "mp4v",
+  "mirrored_horizontally": true,
+  "output_video": "sessions\\2026-05-13_18-09-00\\video.mp4",
+  "output_frames_csv": "sessions\\2026-05-13_18-09-00\\frames.csv",
+  "capture": {
+    "n_frames": 2300,
+    "duration_s": 22.84453399999984,
+    "dropped_est_sum": 0,
+    "valid_intervals": 2299,
+    "measured_fps_mean": 100.63676501346082,
+    "measured_fps_median": 105.11931040760622,
+    "inter_frame_ms_mean": 9.93672640278375,
+    "inter_frame_ms_median": 9.513000000879401,
+    "inter_frame_ms_std": 9.38007906131104,
+    "inter_frame_ms_p95": 10.794199999872944,
+    "inter_frame_ms_p99": 11.660360000132641,
+    "valid_for_microsaccades": true,
+    "microsaccade_min_fps": 90.0
+  },
+  "protocol": {
+    "name": "13-point targets",
+    "screen_w": 2560,
+    "screen_h": 1600,
+    "n_targets": 13,
+    "n_calib": 9,
+    "n_val": 4,
+    "hold_s": 1.2,
+    "inter_s": 0.25,
+    "radius_px": 20
+  }
+}

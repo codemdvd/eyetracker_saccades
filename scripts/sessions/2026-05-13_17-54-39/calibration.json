@@ -1,0 +1,835 @@
+{
+  "settings": {
+    "degree_requested": 2,
+    "degree": 1,
+    "alpha": 0.001,
+    "min_conf": 0.3,
+    "use_last_seconds": 0.5,
+    "min_samples_per_target": 5,
+    "smooth_window": 5,
+    "stability_threshold": 0.03,
+    "stability_z": 4.0,
+    "velocity_floor": 1.0,
+    "feature_set_requested": "auto",
+    "feature_set": "landmark",
+    "feature_columns": [
+      "selected_iris_rel_x",
+      "selected_iris_rel_y",
+      "selected_eye_center_x_norm",
+      "selected_eye_center_y_norm",
+      "selected_eye_open_ratio",
+      "selected_eye_angle_sin",
+      "selected_eye_angle_cos",
+      "selected_eye_width_norm",
+      "selected_eye_height_norm",
+      "interocular_dist_norm",
+      "eye_line_dy_norm"
+    ],
+    "display_smoothing_tau_s": 0.1,
+    "display_reset_gap_s": 0.2
+  },
+  "selected_eye": "right",
+  "quality": {
+    "n_frames": 2621,
+    "n_quality_ok": 2621,
+    "quality_ok_ratio": 1.0,
+    "reason_counts": {
+      "ok": 2621
+    }
+  },
+  "fit_metrics": {
+    "targets_used": 9,
+    "fit_error_mean_px": 168.97943938671278,
+    "fit_error_median_px": 160.39723560825172
+  },
+  "validation_metrics": {
+    "n_validation_samples": 524,
+    "validation_error_mean_px": 502.4577501829312,
+    "validation_error_median_px": 361.5476751450864,
+    "validation_error_p95_px": 1860.3361420215303
+  },
+  "model_selection": {
+    "requested_feature_set": "auto",
+    "selected_feature_set": "landmark",
+    "mode": "auto_validation",
+    "selected_score": 696.9403363544199,
+    "candidates": [
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "basic",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.4,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 708.9213869205001,
+        "selection_mode": "validation",
+        "validation_mean_px": 514.7112477302398,
+        "validation_p95_px": 1857.2482152128714,
+        "fit_mean_px": 169.70635337946212,
+        "targets_used": 9,
+        "fit_samples": 296
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.4,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 708.9213869205001,
+        "selection_mode": "validation",
+        "validation_mean_px": 514.7112477302398,
+        "validation_p95_px": 1857.2482152128714,
+        "fit_mean_px": 169.70635337946212,
+        "targets_used": 9,
+        "fit_samples": 296
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.4,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 708.9213869205001,
+        "selection_mode": "validation",
+        "validation_mean_px": 514.7112477302398,
+        "validation_p95_px": 1857.2482152128714,
+        "fit_mean_px": 169.70635337946212,
+        "targets_used": 9,
+        "fit_samples": 296
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.4,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 708.9213869205001,
+        "selection_mode": "validation",
+        "validation_mean_px": 514.7112477302398,
+        "validation_p95_px": 1857.2482152128714,
+        "fit_mean_px": 169.70635337946212,
+        "targets_used": 9,
+        "fit_samples": 296
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.5,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 697.4614027522738,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.5783873451967,
+        "validation_p95_px": 1863.388323484939,
+        "fit_mean_px": 170.8836611716637,
+        "targets_used": 9,
+        "fit_samples": 369
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.5,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 697.4614027522738,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.5783873451967,
+        "validation_p95_px": 1863.388323484939,
+        "fit_mean_px": 170.8836611716637,
+        "targets_used": 9,
+        "fit_samples": 369
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.5,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 697.4614027522738,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.5783873451967,
+        "validation_p95_px": 1863.388323484939,
+        "fit_mean_px": 170.8836611716637,
+        "targets_used": 9,
+        "fit_samples": 369
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.5,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 697.4614027522738,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.5783873451967,
+        "validation_p95_px": 1863.388323484939,
+        "fit_mean_px": 170.8836611716637,
+        "targets_used": 9,
+        "fit_samples": 369
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.6,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 696.9403363544199,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.4577501829312,
+        "validation_p95_px": 1860.3361420215303,
+        "fit_mean_px": 168.97943938671278,
+        "targets_used": 9,
+        "fit_samples": 443
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.6,
+        "min_samples_per_target": 5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 696.9403363544199,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.4577501829312,
+        "validation_p95_px": 1860.3361420215303,
+        "fit_mean_px": 168.97943938671278,
+        "targets_used": 9,
+        "fit_samples": 443
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.6,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 696.9403363544199,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.4577501829312,
+        "validation_p95_px": 1860.3361420215303,
+        "fit_mean_px": 168.97943938671278,
+        "targets_used": 9,
+        "fit_samples": 443
+      },
+      {
+        "degree": 2,
+        "alpha": 0.001,
+        "min_conf": 0.3,
+        "use_last_seconds": 0.6,
+        "min_samples_per_target": 5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "stability_z": 4.0,
+        "velocity_floor": 1.0,
+        "feature_set": "landmark",
+        "effective_degree": 1,
+        "score": 696.9403363544199,
+        "selection_mode": "validation",
+        "validation_mean_px": 502.4577501829312,
+        "validation_p95_px": 1860.3361420215303,
+        "fit_mean_px": 168.97943938671278,
+        "targets_used": 9,
+        "fit_samples": 443
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "hybrid",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.4,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.4,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.5,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.5,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.6,
+        "smooth_window": 3,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.03,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      },
+      {
+        "feature_set": "geometry",
+        "use_last_seconds": 0.6,
+        "smooth_window": 5,
+        "stability_threshold": 0.035,
+        "velocity_floor": 1.0,
+        "score": Infinity,
+        "selection_mode": "error",
+        "error": "Not enough calibration targets after quality gating (5). Relax filters or inspect quality.csv."
+      }
+    ]
+  },
+  "model": {
+    "degree": 1,
+    "alpha": 0.001,
+    "feature_columns": [
+      "selected_iris_rel_x",
+      "selected_iris_rel_y",
+      "selected_eye_center_x_norm",
+      "selected_eye_center_y_norm",
+      "selected_eye_open_ratio",
+      "selected_eye_angle_sin",
+      "selected_eye_angle_cos",
+      "selected_eye_width_norm",
+      "selected_eye_height_norm",
+      "interocular_dist_norm",
+      "eye_line_dy_norm"
+    ],
+    "weights": [
+      [
+        -7711.716727601569,
+        5503.4590669981535
+      ],
+      [
+        12679.187986827199,
+        -980.7585950499346
+      ],
+      [
+        2604.3265918510474,
+        6458.8676799316
+      ],
+      [
+        4331.751274776285,
+        -2137.272723570577
+      ],
+      [
+        -4356.438316984046,
+        13414.19675587143
+      ],
+      [
+        1314.3487872195208,
+        -16158.424478185596
+      ],
+      [
+        -3178.7060392970834,
+        -3119.9031289220893
+      ],
+      [
+        -443.58584508575143,
+        -334.8388692838985
+      ],
+      [
+        1357.9968446638238,
+        -2070.8589239078806
+      ],
+      [
+        813.3593264861668,
+        -3750.0572522417783
+      ],
+      [
+        554.5319139514895,
+        -1633.333453439184
+      ],
+      [
+        -514.2897694673906,
+        -990.1215461828641
+      ]
+    ],
+    "feature_mean": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "feature_scale": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "targets": [
+    {
+      "target_id": 1,
+      "phase": "calib",
+      "x_px": 128.0,
+      "y_px": 80.0,
+      "samples": 67,
+      "feature_samples": 50,
+      "used": 1
+    },
+    {
+      "target_id": 2,
+      "phase": "calib",
+      "x_px": 1280.0,
+      "y_px": 80.0,
+      "samples": 67,
+      "feature_samples": 50,
+      "used": 1
+    },
+    {
+      "target_id": 3,
+      "phase": "calib",
+      "x_px": 2432.0,
+      "y_px": 80.0,
+      "samples": 64,
+      "feature_samples": 48,
+      "used": 1
+    },
+    {
+      "target_id": 4,
+      "phase": "calib",
+      "x_px": 128.0,
+      "y_px": 800.0,
+      "samples": 64,
+      "feature_samples": 48,
+      "used": 1
+    },
+    {
+      "target_id": 5,
+      "phase": "calib",
+      "x_px": 1280.0,
+      "y_px": 800.0,
+      "samples": 64,
+      "feature_samples": 48,
+      "used": 1
+    },
+    {
+      "target_id": 6,
+      "phase": "calib",
+      "x_px": 2432.0,
+      "y_px": 800.0,
+      "samples": 65,
+      "feature_samples": 49,
+      "used": 1
+    },
+    {
+      "target_id": 7,
+      "phase": "calib",
+      "x_px": 128.0,
+      "y_px": 1520.0,
+      "samples": 67,
+      "feature_samples": 50,
+      "used": 1
+    },
+    {
+      "target_id": 8,
+      "phase": "calib",
+      "x_px": 1280.0,
+      "y_px": 1520.0,
+      "samples": 67,
+      "feature_samples": 50,
+      "used": 1
+    },
+    {
+      "target_id": 9,
+      "phase": "calib",
+      "x_px": 2432.0,
+      "y_px": 1520.0,
+      "samples": 67,
+      "feature_samples": 50,
+      "used": 1
+    }
+  ]
+}

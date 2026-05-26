@@ -1,0 +1,3 @@
+target_id,phase,t_start_s,t_end_s,x_px,y_px,screen_w,screen_h
+1,calib,14286.758994,14287.960341,128,80,2560,1600
+2,calib,14288.212790,14289.414713,1280,80,2560,1600
