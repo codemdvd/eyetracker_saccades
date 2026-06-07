@@ -33,6 +33,27 @@ def thirteen_point_layout(screen_w: int, screen_h: int) -> List[TargetPoint]:
     return pts
 
 
+def twenty_five_point_layout(screen_w: int, screen_h: int) -> List[TargetPoint]:
+    """4×4 outer grid (calib) + 3×3 inner grid (val) = 25 points.
+
+    Calib points cover the full screen at [0.05, 0.367, 0.633, 0.95].
+    Val points fill the interior at [0.25, 0.5, 0.75] — all inside the
+    calib grid, so validation measures true interpolation error.
+    """
+    calib_pos = [0.05, 0.367, 0.633, 0.95]
+    calib_norm = [(x, y) for y in calib_pos for x in calib_pos]  # 16 points
+
+    val_pos = [0.25, 0.5, 0.75]
+    val_norm = [(x, y) for y in val_pos for x in val_pos]        # 9 points
+
+    pts: List[TargetPoint] = []
+    for i, (nx, ny) in enumerate(calib_norm, start=1):
+        pts.append(TargetPoint(i, int(nx * screen_w), int(ny * screen_h), "calib"))
+    for i, (nx, ny) in enumerate(val_norm, start=len(calib_norm) + 1):
+        pts.append(TargetPoint(i, int(nx * screen_w), int(ny * screen_h), "val"))
+    return pts
+
+
 def run_targets_task(
     targets_csv_path: Path,
     screen_w: int,
@@ -43,7 +64,7 @@ def run_targets_task(
     full_screen: bool = True,
 ) -> dict:
     """
-    Shows 13 targets and writes targets.csv with perf_counter timestamps:
+    Shows 25 targets (16 calib + 9 val) and writes targets.csv with perf_counter timestamps:
     target_id, phase, t_start_s, t_end_s, x_px, y_px, screen_w, screen_h
     """
     pygame.init()
@@ -52,14 +73,15 @@ def run_targets_task(
         screen = pygame.display.set_mode((0, 0), flags)  # (0,0) => real fullscreen (DPI-safe)
         real_w, real_h = screen.get_size()
 
-        pygame.display.set_caption("Calibration targets (13-point)")
+        pygame.display.set_caption("Calibration targets (25-point)")
         clock = pygame.time.Clock()
 
         bg = (255, 255, 255)  # white
         dot = (220, 0, 0)     # red
+        dot_val = (0, 120, 220)  # blue for validation points
         text = (0, 0, 0)      # black
 
-        points = thirteen_point_layout(real_w, real_h)
+        points = twenty_five_point_layout(real_w, real_h)
 
         with targets_csv_path.open("w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
@@ -105,7 +127,8 @@ def run_targets_task(
                         if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                             raise RuntimeError("Aborted.")
                     screen.fill(bg)
-                    pygame.draw.circle(screen, dot, (p.x_px, p.y_px), radius_px)
+                    color = dot_val if p.phase == "val" else dot
+                    pygame.draw.circle(screen, color, (p.x_px, p.y_px), radius_px)
                     pygame.display.flip()
                     clock.tick(240)
                 t_end = time.perf_counter()

@@ -115,6 +115,10 @@ class DahengCameraSource(CameraSource):
 
     Always returns BGR frames (MONO8 → cv2.COLOR_GRAY2BGR conversion applied internally).
     reported_fps is 0.0 because gxipy does not expose it; measure real FPS from frames.csv.
+
+    ROI parameters (roi_width, roi_height, roi_offset_x, roi_offset_y) reduce the sensor
+    readout area and directly increase achievable FPS.  Pass 0 to keep the camera default
+    (full sensor).  Width/Height must be multiples of 4; offsets must be multiples of 2.
     """
 
     def __init__(
@@ -122,10 +126,18 @@ class DahengCameraSource(CameraSource):
         device_index: int = 1,
         exposure: float = 5000.0,
         gain: float = 12.0,
+        roi_width: int = 0,
+        roi_height: int = 0,
+        roi_offset_x: int = 0,
+        roi_offset_y: int = 0,
     ) -> None:
         self._device_index = device_index
         self._exposure = exposure
         self._gain = gain
+        self._roi_width = roi_width
+        self._roi_height = roi_height
+        self._roi_offset_x = roi_offset_x
+        self._roi_offset_y = roi_offset_y
         self._dm = None   # must stay alive — its __del__ calls gx_close_lib()
         self._cam = None
         self._actual_w = 0
@@ -152,6 +164,26 @@ class DahengCameraSource(CameraSource):
         cam.PixelFormat.set(gx.GxPixelFormatEntry.MONO8)
         cam.ExposureTime.set(self._exposure)
         cam.Gain.set(self._gain)
+
+        # Apply ROI if requested.  Reset offsets to 0 first so Width/Height
+        # cannot exceed the current (offset + size) sensor limit.
+        if self._roi_width > 0 or self._roi_height > 0:
+            try:
+                cam.OffsetX.set(0)
+                cam.OffsetY.set(0)
+                if self._roi_width > 0:
+                    cam.Width.set(self._roi_width)
+                if self._roi_height > 0:
+                    cam.Height.set(self._roi_height)
+                cam.OffsetX.set(self._roi_offset_x)
+                cam.OffsetY.set(self._roi_offset_y)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Failed to set Daheng ROI "
+                    f"({self._roi_width}x{self._roi_height} @"
+                    f"+{self._roi_offset_x}+{self._roi_offset_y}): {exc}"
+                ) from exc
+
         cam.stream_on()
         self._cam = cam
         # Resolution is detected lazily from the first frame in read().
@@ -207,6 +239,10 @@ def create_camera_source(
     fps: float = 120.0,
     daheng_exposure: float = 5000.0,
     daheng_gain: float = 12.0,
+    daheng_roi_width: int = 0,
+    daheng_roi_height: int = 0,
+    daheng_roi_offset_x: int = 0,
+    daheng_roi_offset_y: int = 0,
 ) -> CameraSource:
     """Factory.  backend must be 'opencv' or 'daheng'."""
     if backend == "opencv":
@@ -218,5 +254,9 @@ def create_camera_source(
             device_index=camera_index,
             exposure=daheng_exposure,
             gain=daheng_gain,
+            roi_width=daheng_roi_width,
+            roi_height=daheng_roi_height,
+            roi_offset_x=daheng_roi_offset_x,
+            roi_offset_y=daheng_roi_offset_y,
         )
     raise ValueError(f"Unknown camera backend: {backend!r}. Use 'opencv' or 'daheng'.")

@@ -249,7 +249,8 @@ class SessionViewer(QWidget):
         # Playback state
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.on_tick)
-        self.play_fps = 30  # GUI playback speed (not camera FPS)
+        self.play_fps = 30  # GUI display rate (Hz)
+        self.recording_fps = 30.0  # actual camera FPS — updated in load_session
 
         # Data
         self.cap: Optional[cv2.VideoCapture] = None
@@ -298,6 +299,25 @@ class SessionViewer(QWidget):
         n_video = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
 
         self.frames_df = pd.read_csv(frames)
+
+        # Determine actual recording FPS from metadata.json (measured from frames.csv timestamps)
+        meta = session_dir / "metadata.json"
+        if meta.exists():
+            import json
+            m = json.loads(meta.read_text())
+            self.recording_fps = float(
+                m.get("capture", {}).get("measured_fps_median") or
+                m.get("capture", {}).get("measured_fps_mean") or
+                m.get("reported_fps") or 30.0
+            )
+        else:
+            # Fallback: estimate from frames.csv timestamps
+            t = pd.to_numeric(self.frames_df.get("t_capture_s"), errors="coerce").dropna()
+            if len(t) > 10:
+                self.recording_fps = float((len(t) - 1) / (t.iloc[-1] - t.iloc[0]))
+            else:
+                self.recording_fps = 30.0
+        self.recording_fps = max(1.0, self.recording_fps)
 
         # optional files
         self.pupil_df = None
@@ -351,7 +371,8 @@ class SessionViewer(QWidget):
         if i >= self.slider.maximum():
             self.pause()
             return
-        self.slider.setValue(i + 1)
+        step = max(1, round(self.recording_fps / self.play_fps))
+        self.slider.setValue(min(i + step, self.slider.maximum()))
 
     def on_seek(self, i: int) -> None:
         self.render_frame(i)

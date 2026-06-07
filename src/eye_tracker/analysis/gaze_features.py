@@ -45,6 +45,23 @@ HYBRID_FEATURE_COLUMNS = [
     "eye_line_dy_norm",
 ]
 
+# Pupil-glint vector: compensates for head translation.
+# pg_u = pupil_u - glint_u stays constant when head moves (both shift equally).
+GLINT_FEATURE_COLUMNS = [
+    "pg_u_smooth",
+    "pg_v_smooth",
+]
+
+GLINT_GEOMETRY_FEATURE_COLUMNS = [
+    "pg_u_smooth",
+    "pg_v_smooth",
+    "selected_eye_center_x_norm",
+    "selected_eye_center_y_norm",
+    "interocular_dist_norm",
+    "eye_line_dy_norm",
+    "selected_eye_aspect_ratio",
+]
+
 
 def get_calibration_feature_columns(feature_set: str = "rich") -> list[str]:
     if feature_set == "basic":
@@ -57,6 +74,10 @@ def get_calibration_feature_columns(feature_set: str = "rich") -> list[str]:
         return list(LANDMARK_FEATURE_COLUMNS)
     if feature_set == "hybrid":
         return list(HYBRID_FEATURE_COLUMNS)
+    if feature_set == "glint":
+        return list(GLINT_FEATURE_COLUMNS)
+    if feature_set == "glint_geometry":
+        return list(GLINT_GEOMETRY_FEATURE_COLUMNS)
     raise ValueError(f"Unsupported feature_set={feature_set!r}")
 
 

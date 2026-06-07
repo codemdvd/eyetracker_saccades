@@ -399,7 +399,7 @@ def _resolve_feature_set(
     if requested != "auto":
         return requested, {"requested_feature_set": requested, "selected_feature_set": requested, "mode": "fixed"}
 
-    candidate_feature_sets = ["basic", "geometry", "landmark", "hybrid"]
+    candidate_feature_sets = ["glint", "glint_geometry", "basic", "geometry", "landmark", "hybrid"]
     candidates = []
     for feature_set in candidate_feature_sets:
         feature_columns = get_calibration_feature_columns(feature_set)
@@ -719,7 +719,7 @@ def evaluate_calibration(
         }
         return calibration_result
 
-    candidate_feature_sets = ["basic", "landmark", "hybrid", "geometry"]
+    candidate_feature_sets = ["glint", "glint_geometry", "basic", "landmark", "hybrid", "geometry"]
     use_last_candidates = sorted({round(max(0.2, use_last_seconds - 0.1), 2), round(use_last_seconds, 2), round(use_last_seconds + 0.1, 2)})
     smooth_candidates = sorted({max(1, int(smooth_window)), max(1, int(smooth_window - 2))})
     stability_candidates = sorted({round(max(0.01, stability_threshold), 3), round(max(0.01, stability_threshold + 0.005), 3)})

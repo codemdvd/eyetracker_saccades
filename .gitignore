@@ -13,16 +13,17 @@ build/
 .venv
 .env
 
-# Session videos (large binary, ~5-110 MB each)
-scripts/sessions/*/video.mp4
-
-# Session reports (generated output)
-scripts/sessions/*/report/
+# Session data (recorded sessions — CSV/JSON/video, generated output, not source)
+sessions/
+scripts/sessions/
 
 # Temporary debug images
-scripts/sessions/*/*.png
+*.png
 left_roi_sample.png
 right_roi_sample.png
+
+# Thesis drafts (working documents, not source code)
+thesis_*.md
 
 # YOLO training outputs (model weights, logs, plots)
 runs/

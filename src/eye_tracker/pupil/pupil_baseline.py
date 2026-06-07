@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -50,6 +50,37 @@ def _remove_glints(gray: np.ndarray) -> np.ndarray:
 
     glint_mask = cv2.dilate(glint_mask, np.ones((5, 5), np.uint8))
     return cv2.inpaint(gray, glint_mask, inpaintRadius=5, flags=cv2.INPAINT_TELEA)
+
+
+def find_glint_center(roi_bgr: np.ndarray) -> Optional[Tuple[float, float]]:
+    """Return (cx, cy) in ROI pixels of the largest corneal glint, or None.
+
+    Uses the same bright-spot criterion as _remove_glints: pixels ≥200,
+    area between 4 and 1.5% of ROI area.  Returns the centroid of the
+    largest qualifying contour so the caller gets a single stable position.
+    """
+    if roi_bgr.size == 0:
+        return None
+    gray = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2GRAY)
+    roi_area = float(gray.shape[0] * gray.shape[1])
+    max_glint_area = max(8.0, 0.015 * roi_area)
+
+    bright = (gray >= 200).astype(np.uint8) * 255
+    cnts, _ = cv2.findContours(bright, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    best_cx, best_cy, best_area = None, None, 0.0
+    for cnt in cnts:
+        area = cv2.contourArea(cnt)
+        if 4.0 <= area <= max_glint_area and area > best_area:
+            M = cv2.moments(cnt)
+            if M["m00"] > 0:
+                best_cx = float(M["m10"] / M["m00"])
+                best_cy = float(M["m01"] / M["m00"])
+                best_area = area
+
+    if best_cx is None:
+        return None
+    return (best_cx, best_cy)
 
 
 def detect_pupil_center(roi_bgr: np.ndarray) -> Optional[PupilResult]:

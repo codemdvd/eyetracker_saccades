@@ -61,7 +61,14 @@ class PreviewConfig:
     camera_backend: str = "opencv"
     daheng_exposure: float = 5000.0
     daheng_gain: float = 12.0
+    daheng_roi_width: int = 0
+    daheng_roi_height: int = 0
+    daheng_roi_offset_x: int = 0
+    daheng_roi_offset_y: int = 0
     facemesh_scale: float = 0.5  # downsample factor for FaceMesh (1.0 = full res)
+    run_facemesh: bool = True
+    show_pupil: bool = False
+    yolo_weights: str = ""
 
 
 class PreviewWorker(QThread):
@@ -73,13 +80,29 @@ class PreviewWorker(QThread):
         self.cfg = cfg
         self._stop = False
 
-        self._fm = mp.solutions.face_mesh.FaceMesh(
-            static_image_mode=False,
-            max_num_faces=1,
-            refine_landmarks=True,
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5,
-        )
+        self._fm = None
+        if cfg.run_facemesh:
+            self._fm = mp.solutions.face_mesh.FaceMesh(
+                static_image_mode=False,
+                max_num_faces=1,
+                refine_landmarks=True,
+                min_detection_confidence=0.5,
+                min_tracking_confidence=0.5,
+            )
+
+        self._detector = None
+        self._last_pupils: dict = {}  # eye -> (x, y) in full-frame pixels
+        if cfg.run_facemesh and cfg.show_pupil and cfg.yolo_weights:
+            try:
+                from eye_tracker.pupil.detector_yolo import PupilDetectorYoloSeg
+                self._detector = PupilDetectorYoloSeg(
+                    weights_path=cfg.yolo_weights,
+                    train_imgsz=640,
+                    conf=0.25,
+                    device="cpu",
+                )
+            except Exception as exc:
+                print(f"[Preview] YOLO init failed: {exc}")
 
     def stop(self):
         self._stop = True
@@ -93,6 +116,10 @@ class PreviewWorker(QThread):
             fps=self.cfg.fps,
             daheng_exposure=self.cfg.daheng_exposure,
             daheng_gain=self.cfg.daheng_gain,
+            daheng_roi_width=self.cfg.daheng_roi_width,
+            daheng_roi_height=self.cfg.daheng_roi_height,
+            daheng_roi_offset_x=self.cfg.daheng_roi_offset_x,
+            daheng_roi_offset_y=self.cfg.daheng_roi_offset_y,
         )
         try:
             source.open()
@@ -122,40 +149,62 @@ class PreviewWorker(QThread):
 
             h, w = frame.shape[:2]
 
-            # Downsample for FaceMesh to reduce inference cost
-            scale = self.cfg.facemesh_scale
-            if scale < 1.0:
-                fm_w = max(1, int(w * scale))
-                fm_h = max(1, int(h * scale))
-                small = cv2.resize(frame, (fm_w, fm_h), interpolation=cv2.INTER_AREA)
-            else:
-                small = frame
-                fm_w, fm_h = w, h
-
-            rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
-            res = self._fm.process(rgb)
-
             face_ok = False
-            if res.multi_face_landmarks:
-                face_ok = True
-                lm = res.multi_face_landmarks[0].landmark
+            if self._fm is not None:
+                # Downsample for FaceMesh to reduce inference cost
+                scale = self.cfg.facemesh_scale
+                if scale < 1.0:
+                    fm_w = max(1, int(w * scale))
+                    fm_h = max(1, int(h * scale))
+                    small = cv2.resize(frame, (fm_w, fm_h), interpolation=cv2.INTER_AREA)
+                else:
+                    small = frame
+                    fm_w, fm_h = w, h
 
-                # Scale landmark coords back to full-res frame
-                lx0, ly0, lx1, ly1 = bbox_from_landmarks(lm, LEFT_EYE_BOX, w, h, margin=0.35)
-                rx0, ry0, rx1, ry1 = bbox_from_landmarks(lm, RIGHT_EYE_BOX, w, h, margin=0.35)
-                cv2.rectangle(frame, (lx0, ly0), (lx1, ly1), (0, 255, 0), 2)
-                cv2.rectangle(frame, (rx0, ry0), (rx1, ry1), (0, 255, 0), 2)
+                rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+                fm_res = self._fm.process(rgb)
 
-                if self.cfg.draw_landmarks and frame_i % 2 == 0:
-                    for p in lm:
-                        x = int(p.x * w)
-                        y = int(p.y * h)
-                        if 0 <= x < w and 0 <= y < h:
-                            cv2.circle(frame, (x, y), 1, (0, 255, 255), -1)
+                if fm_res.multi_face_landmarks:
+                    face_ok = True
+                    lm = fm_res.multi_face_landmarks[0].landmark
 
+                    lx0, ly0, lx1, ly1 = bbox_from_landmarks(lm, LEFT_EYE_BOX, w, h, margin=0.35)
+                    rx0, ry0, rx1, ry1 = bbox_from_landmarks(lm, RIGHT_EYE_BOX, w, h, margin=0.35)
+                    cv2.rectangle(frame, (lx0, ly0), (lx1, ly1), (0, 255, 0), 2)
+                    cv2.rectangle(frame, (rx0, ry0), (rx1, ry1), (0, 255, 0), 2)
+
+                    if self.cfg.draw_landmarks and frame_i % 2 == 0:
+                        for p in lm:
+                            x = int(p.x * w)
+                            y = int(p.y * h)
+                            if 0 <= x < w and 0 <= y < h:
+                                cv2.circle(frame, (x, y), 1, (0, 255, 255), -1)
+
+                    # YOLO pupil detection — run every 5 frames, draw cached result every frame
+                    if self._detector is not None and frame_i % 5 == 0:
+                        for (x0, y0, x1, y1), eye_key in [
+                            ((lx0, ly0, lx1, ly1), "left"),
+                            ((rx0, ry0, rx1, ry1), "right"),
+                        ]:
+                            roi = frame[y0:y1, x0:x1]
+                            if roi.size == 0:
+                                continue
+                            det = self._detector.detect(roi)
+                            if det is not None:
+                                self._last_pupils[eye_key] = (x0 + int(det.cx), y0 + int(det.cy))
+                            else:
+                                self._last_pupils[eye_key] = None
+
+                    if self._detector is not None:
+                        for pos in self._last_pupils.values():
+                            if pos is not None:
+                                cv2.circle(frame, pos, 6, (0, 0, 0), -1)
+                                cv2.circle(frame, pos, 5, (0, 255, 255), -1)
+
+            fm_tag = "FM:ON" if self._fm is not None else "FM:OFF"
             status = (
-                f"FACE: {'OK' if face_ok else 'LOST'} | FPS~{fps_smoothed:.1f} | "
-                f"mode={w}x{h} | backend={self.cfg.camera_backend}"
+                f"{'FACE: OK' if face_ok else ('FACE: LOST' if self._fm is not None else fm_tag)}"
+                f" | FPS~{fps_smoothed:.1f} | mode={w}x{h} | backend={self.cfg.camera_backend}"
             )
             cv2.putText(frame, status, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7,
                         (255, 255, 255), 2, cv2.LINE_AA)
@@ -168,7 +217,8 @@ class PreviewWorker(QThread):
             frame_i += 1
 
         source.close()
-        self._fm.close()
+        if self._fm is not None:
+            self._fm.close()
 
 
 # --------- Generic worker for pipeline tasks ---------
@@ -220,9 +270,31 @@ class MainWindow(QWidget):
         self.landmarks_box.addItems(["Landmarks OFF", "Landmarks ON"])
         self.landmarks_box.setCurrentIndex(0)
 
+        self.facemesh_box = QComboBox()
+        self.facemesh_box.addItems(["FaceMesh: ON", "FaceMesh: OFF"])
+        self.facemesh_box.setCurrentIndex(0)
+
+        self.pupil_overlay_box = QComboBox()
+        self.pupil_overlay_box.addItems(["Pupil: OFF", "Pupil: YOLO"])
+        self.pupil_overlay_box.currentIndexChanged.connect(self._on_pupil_overlay_changed)
+
+        default_weights = str(
+            Path(__file__).parent.parent /
+            "runs/segment/pupil_seg_yolo11n_finetune/weights/best.pt"
+        )
+        self.yolo_weights_edit = QLineEdit(default_weights)
+        btn_browse_weights = QPushButton("...")
+        btn_browse_weights.setFixedWidth(32)
+        btn_browse_weights.clicked.connect(self._browse_yolo_weights)
+        self._yolo_weights_row = QHBoxLayout()
+        self._yolo_weights_row.addWidget(self.yolo_weights_edit)
+        self._yolo_weights_row.addWidget(btn_browse_weights)
+
         # Daheng-specific controls (shown only when backend=daheng)
-        self.daheng_exposure_edit = QLineEdit("5000.0")
-        self.daheng_gain_edit = QLineEdit("12.0")
+        self.daheng_exposure_edit = QLineEdit("2500.0")
+        self.daheng_gain_edit = QLineEdit("18.0")
+        self.daheng_roi_h_edit = QLineEdit("480")
+        self.daheng_roi_offset_y_edit = QLineEdit("120")
         self._daheng_rows: list = []  # track form rows for show/hide
 
         self.btn_preview_start = QPushButton("Start Preview")
@@ -239,11 +311,19 @@ class MainWindow(QWidget):
         self.preview_form.addRow("Height:", self.height_edit)
         self.preview_form.addRow("FPS (request):", self.fps_edit)
         self.preview_form.addRow("Mirror:", self.mirror_box)
+        self.preview_form.addRow("FaceMesh:", self.facemesh_box)
         self.preview_form.addRow("Draw landmarks:", self.landmarks_box)
+        self.preview_form.addRow("Pupil overlay:", self.pupil_overlay_box)
+        self._yolo_weights_label = QLabel("YOLO weights:")
+        self.preview_form.addRow(self._yolo_weights_label, self._yolo_weights_row)
         self._exposure_label = QLabel("Daheng exposure (µs):")
         self._gain_label = QLabel("Daheng gain (dB):")
+        self._roi_h_label = QLabel("Daheng ROI height (px):")
+        self._roi_offset_y_label = QLabel("Daheng ROI offset Y (px):")
         self.preview_form.addRow(self._exposure_label, self.daheng_exposure_edit)
         self.preview_form.addRow(self._gain_label, self.daheng_gain_edit)
+        self.preview_form.addRow(self._roi_h_label, self.daheng_roi_h_edit)
+        self.preview_form.addRow(self._roi_offset_y_label, self.daheng_roi_offset_y_edit)
 
         preview_btns = QHBoxLayout()
         preview_btns.addWidget(self.btn_preview_start)
@@ -257,8 +337,9 @@ class MainWindow(QWidget):
         pv_layout.addWidget(self.video_label)
         preview_box.setLayout(pv_layout)
 
-        # Apply initial visibility for the default backend (daheng)
+        # Apply initial visibility
         self._on_backend_changed(1)
+        self._on_pupil_overlay_changed(0)
 
         # --- Pipeline UI ---
         self.sessions_root = QLineEdit("sessions")
@@ -286,6 +367,25 @@ class MainWindow(QWidget):
         self.min_conf_calib_edit = QLineEdit("0.30")
         self.degree_edit = QLineEdit("2")
 
+        # Pupil detector selector for pipeline
+        self.pipe_detector_box = QComboBox()
+        self.pipe_detector_box.addItems(["baseline", "yolo"])
+        self.pipe_detector_box.setCurrentIndex(1)  # default: YOLO
+        self.pipe_detector_box.currentIndexChanged.connect(self._on_pipe_detector_changed)
+
+        default_weights = str(
+            Path(__file__).parent.parent /
+            "runs/segment/pupil_seg_yolo11n_finetune/weights/best.pt"
+        )
+        self.pipe_yolo_weights_edit = QLineEdit(default_weights)
+        btn_browse_pipe_weights = QPushButton("...")
+        btn_browse_pipe_weights.setFixedWidth(32)
+        btn_browse_pipe_weights.clicked.connect(self._browse_pipe_yolo_weights)
+        pipe_weights_row = QHBoxLayout()
+        pipe_weights_row.addWidget(self.pipe_yolo_weights_edit)
+        pipe_weights_row.addWidget(btn_browse_pipe_weights)
+        self._pipe_yolo_weights_label = QLabel("YOLO weights:")
+
         pipe_form = QFormLayout()
         pipe_form.addRow("Sessions root:", root_row)
         pipe_form.addRow("Selected session:", sess_row)
@@ -296,6 +396,8 @@ class MainWindow(QWidget):
         pipe_form.addRow("Blink EAR threshold:", self.ear_thr_edit)
         pipe_form.addRow("Blink min frames:", self.min_frames_edit)
 
+        pipe_form.addRow("Pupil detector:", self.pipe_detector_box)
+        pipe_form.addRow(self._pipe_yolo_weights_label, pipe_weights_row)
         pipe_form.addRow("Pupil min conf:", self.min_conf_pupil_edit)
         pipe_form.addRow("Calib min conf:", self.min_conf_calib_edit)
         pipe_form.addRow("Calib degree:", self.degree_edit)
@@ -340,15 +442,17 @@ class MainWindow(QWidget):
         self.preview_worker: Optional[PreviewWorker] = None
         self.task_worker: Optional[TaskWorker] = None
 
+        self._on_pipe_detector_changed(1)  # default: yolo
+
     # ---------- Backend visibility ----------
     def _on_backend_changed(self, index: int) -> None:
         is_daheng = (self.backend_box.currentText() == "daheng")
-        self.daheng_exposure_edit.setVisible(is_daheng)
-        self._exposure_label.setVisible(is_daheng)
-        self.daheng_gain_edit.setVisible(is_daheng)
-        self._gain_label.setVisible(is_daheng)
-        # For Daheng, FPS controls the VideoWriter only (camera streams at full speed)
-        # Width/Height for Daheng are read-only — camera streams at native resolution
+        for w in [self.daheng_exposure_edit, self._exposure_label,
+                  self.daheng_gain_edit, self._gain_label,
+                  self.daheng_roi_h_edit, self._roi_h_label,
+                  self.daheng_roi_offset_y_edit, self._roi_offset_y_label]:
+            w.setVisible(is_daheng)
+        # For Daheng, width/height show the native sensor resolution (read-only display)
         self.width_edit.setReadOnly(is_daheng)
         self.height_edit.setReadOnly(is_daheng)
         self.fps_edit.setEnabled(True)
@@ -364,7 +468,32 @@ class MainWindow(QWidget):
             self.height_edit.setText("720")
             self.fps_edit.setText("120")
 
+    def _on_pipe_detector_changed(self, index: int) -> None:
+        is_yolo = (self.pipe_detector_box.currentText() == "yolo")
+        self.pipe_yolo_weights_edit.setVisible(is_yolo)
+        self._pipe_yolo_weights_label.setVisible(is_yolo)
+
+    def _browse_pipe_yolo_weights(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select YOLO weights", "", "PyTorch weights (*.pt)")
+        if path:
+            self.pipe_yolo_weights_edit.setText(path)
+
+    def _on_pupil_overlay_changed(self, index: int) -> None:
+        show = (self.pupil_overlay_box.currentIndex() == 1)
+        self.yolo_weights_edit.setVisible(show)
+        self._yolo_weights_label.setVisible(show)
+
+    def _browse_yolo_weights(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select YOLO weights", "", "PyTorch weights (*.pt)")
+        if path:
+            self.yolo_weights_edit.setText(path)
+
     def _get_preview_config(self) -> PreviewConfig:
+        show_pupil = (self.pupil_overlay_box.currentIndex() == 1)
+        is_daheng = (self.backend_box.currentText() == "daheng")
+        roi_h = int(self.daheng_roi_h_edit.text() or "0") if is_daheng else 0
+        roi_oy = int(self.daheng_roi_offset_y_edit.text() or "0") if is_daheng else 0
+        run_fm = (self.facemesh_box.currentIndex() == 0)
         return PreviewConfig(
             camera_index=int(self.camera_edit.text()),
             width=int(self.width_edit.text()),
@@ -375,6 +504,13 @@ class MainWindow(QWidget):
             camera_backend=self.backend_box.currentText(),
             daheng_exposure=float(self.daheng_exposure_edit.text()),
             daheng_gain=float(self.daheng_gain_edit.text()),
+            daheng_roi_width=0,
+            daheng_roi_height=roi_h,
+            daheng_roi_offset_x=0,
+            daheng_roi_offset_y=roi_oy,
+            run_facemesh=run_fm,
+            show_pupil=show_pupil,
+            yolo_weights=self.yolo_weights_edit.text().strip() if show_pupil else "",
         )
 
     # ---------- Logging helpers ----------
@@ -451,6 +587,10 @@ class MainWindow(QWidget):
 
     # ---------- Pipeline helpers ----------
     def _collect_params(self) -> dict:
+        is_yolo = (self.pipe_detector_box.currentText() == "yolo")
+        is_daheng = (self.backend_box.currentText() == "daheng")
+        roi_h = int(self.daheng_roi_h_edit.text() or "0") if is_daheng else 0
+        roi_oy = int(self.daheng_roi_offset_y_edit.text() or "0") if is_daheng else 0
         return dict(
             camera=int(self.camera_edit.text()),
             width=int(self.width_edit.text()),
@@ -462,11 +602,17 @@ class MainWindow(QWidget):
             backend=self.backend_box.currentText(),
             daheng_exposure=float(self.daheng_exposure_edit.text()),
             daheng_gain=float(self.daheng_gain_edit.text()),
+            daheng_roi_width=0,
+            daheng_roi_height=roi_h,
+            daheng_roi_offset_x=0,
+            daheng_roi_offset_y=roi_oy,
             ear_thr=float(self.ear_thr_edit.text()),
             min_frames=int(self.min_frames_edit.text()),
             min_conf_pupil=float(self.min_conf_pupil_edit.text()),
             min_conf_calib=float(self.min_conf_calib_edit.text()),
             degree=int(self.degree_edit.text()),
+            detector=self.pipe_detector_box.currentText(),
+            yolo_weights=self.pipe_yolo_weights_edit.text().strip() if is_yolo else "",
         )
 
     def _run_full_pipeline(self, session_dir: str, p: dict, log) -> None:
@@ -474,7 +620,13 @@ class MainWindow(QWidget):
         extract_blinks(session_dir=session_dir, ear_threshold=p["ear_thr"],
                        min_frames=p["min_frames"], save_ear=True, log=log)
         log("[2/5] Extracting pupil...")
-        extract_pupil(session_dir=session_dir, min_conf=p["min_conf_pupil"], log=log)
+        extract_pupil(
+            session_dir=session_dir,
+            min_conf=p["min_conf_pupil"],
+            detector_name=p.get("detector", "baseline"),
+            yolo_weights_path=p.get("yolo_weights") or None,
+            log=log,
+        )
         log("[3/5] Calibrating PoG...")
         calibrate_pog(session_dir=session_dir, min_conf=p["min_conf_calib"],
                       degree=p["degree"], log=log)
@@ -502,6 +654,10 @@ class MainWindow(QWidget):
                 backend=p["backend"], camera_index=p["camera"],
                 width=p["width"], height=p["height"], fps=p["fps"],
                 daheng_exposure=p["daheng_exposure"], daheng_gain=p["daheng_gain"],
+                daheng_roi_width=p["daheng_roi_width"],
+                daheng_roi_height=p["daheng_roi_height"],
+                daheng_roi_offset_x=p["daheng_roi_offset_x"],
+                daheng_roi_offset_y=p["daheng_roi_offset_y"],
             )
             rec = SessionRecorder(
                 session_id=session.session_id,

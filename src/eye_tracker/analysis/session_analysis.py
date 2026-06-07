@@ -195,6 +195,12 @@ def enrich_pupil_stability(
     out["pupil_stable_ok"] = stable_ok.astype(int)
     out["pupil_stability_residual_limit"] = float(residual_limit)
     out["pupil_stability_velocity_limit"] = float(velocity_limit)
+
+    # Pupil-glint vector smoothing (only when glint was detected)
+    if "pg_u" in out.columns and "pg_v" in out.columns:
+        out["pg_u_smooth"] = _rolling_median(pd.to_numeric(out["pg_u"], errors="coerce"), smooth_window)
+        out["pg_v_smooth"] = _rolling_median(pd.to_numeric(out["pg_v"], errors="coerce"), smooth_window)
+
     return out
 
 

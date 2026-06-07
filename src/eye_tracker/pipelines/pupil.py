@@ -9,6 +9,7 @@ import pandas as pd
 
 from eye_tracker.analysis import extract_frame_geometry_features
 from eye_tracker.pupil import DetectorName, create_pupil_detector
+from eye_tracker.pupil.pupil_baseline import find_glint_center
 from eye_tracker.vision.eye_roi import FaceMeshEyeROI
 
 
@@ -160,7 +161,7 @@ def _select_fixed_eye(
                 pupil_y = eye_roi.y0 + res.cy
                 eye_w = max(1, eye_roi.x1 - eye_roi.x0)
                 eye_h = max(1, eye_roi.y1 - eye_roi.y0)
-                pack = (pupil_x, pupil_y, (pupil_x - eye_roi.x0) / eye_w, (pupil_y - eye_roi.y0) / eye_h, eye_roi.x0, eye_roi.y0, eye_w, eye_h)
+                pack = (pupil_x, pupil_y, (pupil_x - eye_roi.x0) / eye_w, (pupil_y - eye_roi.y0) / eye_h, eye_roi.x0, eye_roi.y0, eye_w, eye_h, None, None, None, None)
                 candidate = _score_detection_candidate(
                     eye_roi=eye_roi,
                     res=res,
@@ -347,7 +348,14 @@ def extract_pupil(
             # pupil normalized within ROI
             u = (pupil_x - eye_roi.x0) / eye_w
             v = (pupil_y - eye_roi.y0) / eye_h
-            pack = (pupil_x, pupil_y, u, v, eye_roi.x0, eye_roi.y0, eye_w, eye_h)
+            # glint: find corneal reflection in the same ROI
+            glint = find_glint_center(eye_roi.roi_bgr)
+            glint_u = float(glint[0] / eye_w) if glint is not None else None
+            glint_v = float(glint[1] / eye_h) if glint is not None else None
+            pg_u = float(u - glint_u) if glint_u is not None else None
+            pg_v = float(v - glint_v) if glint_v is not None else None
+            pack = (pupil_x, pupil_y, u, v, eye_roi.x0, eye_roi.y0, eye_w, eye_h,
+                    glint_u, glint_v, pg_u, pg_v)
             candidate = _score_detection_candidate(
                 eye_roi=eye_roi,
                 res=res,
@@ -457,7 +465,7 @@ def extract_pupil(
                 }
             )
         else:
-            pupil_x, pupil_y, u, v, ex0, ey0, ew, eh = chosen_pack
+            pupil_x, pupil_y, u, v, ex0, ey0, ew, eh, glint_u, glint_v, pg_u, pg_v = chosen_pack
             refined_conf = float(chosen_candidate["refined_conf"]) if chosen_candidate is not None else float(max(chosen_res.conf, 0.0))
             refined_ok = int(bool(chosen_candidate["accepted"])) if chosen_candidate is not None else int(refined_conf >= float(min_conf))
             if refined_ok:
@@ -477,6 +485,10 @@ def extract_pupil(
                     "eye_h": int(eh),
                     "pupil_u": float(u),
                     "pupil_v": float(v),
+                    "glint_u": glint_u,
+                    "glint_v": glint_v,
+                    "pg_u": pg_u,
+                    "pg_v": pg_v,
                     "default_conf_ok": int(float(chosen_res.conf) >= float(min_conf)),
                     "refined_conf_ok": refined_ok,
                     "detector_conf_raw": float(chosen_res.conf),

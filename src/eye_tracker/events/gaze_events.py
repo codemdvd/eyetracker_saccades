@@ -24,6 +24,12 @@ def _contiguous_runs(mask: np.ndarray) -> list[tuple[int, int]]:
     return runs
 
 
+def _rolling_median(arr: np.ndarray, window: int) -> np.ndarray:
+    if window <= 1:
+        return arr.copy()
+    return pd.Series(arr).rolling(window=window, center=True, min_periods=1).median().to_numpy()
+
+
 def _velocity_series(x: np.ndarray, y: np.ndarray, t: np.ndarray) -> np.ndarray:
     vel = np.full(len(x), np.nan, dtype=np.float64)
     if len(x) < 2:
@@ -50,6 +56,8 @@ def _segment_pog_events(
     velocity_threshold_px_s: float,
     min_fixation_ms: float,
     min_saccade_ms: float,
+    smooth_window: int = 5,
+    min_saccade_amplitude_px: float = 0.0,
 ) -> list[dict]:
     valid = (
         (pd.to_numeric(df_pog.get("ok"), errors="coerce").fillna(0).astype(int) == 1)
@@ -70,7 +78,9 @@ def _segment_pog_events(
         if len(x) < 2:
             continue
 
-        vel = _velocity_series(x, y, t)
+        x_sm = _rolling_median(x, smooth_window)
+        y_sm = _rolling_median(y, smooth_window)
+        vel = _velocity_series(x_sm, y_sm, t)
         is_saccade = np.nan_to_num(vel, nan=0.0) >= float(velocity_threshold_px_s)
         is_saccade[0] = False
         is_fixation = ~is_saccade
@@ -110,6 +120,8 @@ def _segment_pog_events(
             if duration_ms < float(min_saccade_ms):
                 continue
             amplitude_px = float(np.hypot(x[local_end] - x[local_start], y[local_end] - y[local_start]))
+            if min_saccade_amplitude_px > 0 and amplitude_px < float(min_saccade_amplitude_px):
+                continue
             events.append(
                 {
                     "type": "saccade",
@@ -211,9 +223,11 @@ def _segment_microsaccades(
 
 def extract_gaze_events(
     session_dir: str | Path,
-    velocity_threshold_px_s: float = 1500.0,
-    min_fixation_ms: float = 60.0,
+    velocity_threshold_px_s: float = 5000.0,
+    min_fixation_ms: float = 200.0,
     min_saccade_ms: float = 10.0,
+    pog_smooth_window: int = 21,
+    min_saccade_amplitude_px: float = 150.0,
     microsaccade_lambda: float = 6.0,
     microsaccade_min_duration_ms: float = 8.0,
     microsaccade_max_amplitude_roi: float = 0.08,
@@ -259,6 +273,8 @@ def extract_gaze_events(
         velocity_threshold_px_s=velocity_threshold_px_s,
         min_fixation_ms=min_fixation_ms,
         min_saccade_ms=min_saccade_ms,
+        smooth_window=pog_smooth_window,
+        min_saccade_amplitude_px=min_saccade_amplitude_px,
     )
     events.extend(
         _segment_microsaccades(
@@ -302,6 +318,8 @@ def extract_gaze_events(
             "velocity_threshold_px_s": float(velocity_threshold_px_s),
             "min_fixation_ms": float(min_fixation_ms),
             "min_saccade_ms": float(min_saccade_ms),
+            "pog_smooth_window": int(pog_smooth_window),
+            "min_saccade_amplitude_px": float(min_saccade_amplitude_px),
             "microsaccade_lambda": float(microsaccade_lambda),
             "microsaccade_min_duration_ms": float(microsaccade_min_duration_ms),
             "microsaccade_max_amplitude_roi": float(microsaccade_max_amplitude_roi),
