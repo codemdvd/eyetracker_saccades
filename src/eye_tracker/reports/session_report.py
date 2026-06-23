@@ -353,6 +353,34 @@ def generate_session_report(
         if len(t) > 1:
             session_duration_s = float(t[-1] - t[0])
 
+    calibration_summary: dict = {}
+    calibration_json_path = session_dir / "calibration.json"
+    if calibration_json_path.exists():
+        try:
+            cal = json.loads(calibration_json_path.read_text(encoding="utf-8"))
+            fm = cal.get("fit_metrics", {})
+            vm = cal.get("validation_metrics", {})
+            ms = cal.get("model_selection", {})
+            s = cal.get("settings", {})
+            calibration_summary = {
+                "model_type": s.get("model_type"),
+                "degree": s.get("degree"),
+                "feature_set": s.get("feature_set"),
+                "alpha": s.get("alpha"),
+                "selected_eye": cal.get("selected_eye"),
+                "fit_targets": fm.get("targets_used"),
+                "fit_mean_px": fm.get("fit_error_mean_px"),
+                "fit_median_px": fm.get("fit_error_median_px"),
+                "val_mean_px": vm.get("validation_error_mean_px"),
+                "val_median_px": vm.get("validation_error_median_px"),
+                "val_p95_px": vm.get("validation_error_p95_px"),
+                "val_n_samples": vm.get("n_validation_samples"),
+                "auto_selection_score": ms.get("selected_score"),
+                "auto_selection_feature_set": ms.get("selected_feature_set"),
+            }
+        except Exception:
+            pass
+
     report = {
         "session_dir": str(session_dir),
         "settings": {
@@ -374,6 +402,7 @@ def generate_session_report(
             "y_col": display_y_col,
             "uses_smoothed_pog": bool(display_x_col != raw_x_col or display_y_col != raw_y_col),
         },
+        "calibration": calibration_summary,
         "readiness": {
             "valid_for_microsaccades": bool(capture_summary["valid_for_microsaccades"]),
         },

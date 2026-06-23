@@ -191,6 +191,164 @@ def _select_fixed_eye(
     return fixed_eye
 
 
+# ---------------------------------------------------------------------------
+# Module-level chunk worker — must be top-level for Windows spawn.
+# Handles fixed-eye mode only (default for all GUI / CLI calls).
+# ---------------------------------------------------------------------------
+
+def _pupil_chunk_worker(args: dict) -> list[dict]:
+    """Process one contiguous video chunk and return per-frame pupil rows."""
+    import cv2 as _cv2
+    from eye_tracker.vision.eye_roi import FaceMeshEyeROI as _FM
+    from eye_tracker.pupil import create_pupil_detector as _cpd
+    from eye_tracker.pupil.pupil_baseline import find_glint_center as _fgc
+    from eye_tracker.analysis import extract_frame_geometry_features as _efgf
+
+    video_path = str(args["video_path"])
+    start_frame = int(args["start_frame"])
+    frame_ids_list: list = args["frame_ids"]
+    timestamps_list: list = args["timestamps"]
+    stride = int(args["stride"])
+    fixed_eye: str = str(args["fixed_eye"])
+    w_frame = int(args["w_frame"])
+    h_frame = int(args["h_frame"])
+    min_conf = float(args["min_conf"])
+
+    cap = _cv2.VideoCapture(video_path)
+    if start_frame > 0:
+        cap.set(_cv2.CAP_PROP_POS_FRAMES, float(start_frame))
+    fm = _FM()
+    detector = _cpd(
+        str(args["detector_name"]),
+        yolo_weights_path=args.get("yolo_weights_path"),
+        yolo_train_imgsz=int(args.get("yolo_train_imgsz", 640)),
+        yolo_conf=float(args.get("yolo_conf", 0.25)),
+        yolo_iou=float(args.get("yolo_iou", 0.5)),
+        yolo_device=str(args.get("yolo_device", "cpu")),
+        yolo_half=bool(args.get("yolo_half", False)),
+    )
+
+    rows: list[dict] = []
+    last_good_uv: dict = {}
+
+    def _null(base: dict) -> dict:
+        return {
+            **base,
+            "eye": None,
+            "pupil_x": None, "pupil_y": None,
+            "pupil_x_norm": None, "pupil_y_norm": None,
+            "eye_x0": None, "eye_y0": None, "eye_w": None, "eye_h": None,
+            "pupil_u": None, "pupil_v": None,
+            "default_conf_ok": 0, "conf": 0.0, "ok": 0,
+            "frame_w": w_frame, "frame_h": h_frame,
+            "left_eye_x0": None, "left_eye_y0": None,
+            "left_eye_w": None, "left_eye_h": None,
+            "left_eye_center_x_norm": None, "left_eye_center_y_norm": None,
+            "left_eye_aspect_ratio": None,
+            "right_eye_x0": None, "right_eye_y0": None,
+            "right_eye_w": None, "right_eye_h": None,
+            "right_eye_center_x_norm": None, "right_eye_center_y_norm": None,
+            "right_eye_aspect_ratio": None,
+            "selected_eye_center_x_norm": None, "selected_eye_center_y_norm": None,
+            "selected_eye_aspect_ratio": None,
+            "interocular_dist_norm": None, "eye_line_dy_norm": None,
+        }
+
+    for local_i in range(len(frame_ids_list)):
+        global_i = start_frame + local_i
+        ret, frame = cap.read()
+        base_row = {
+            "frame_id": frame_ids_list[local_i],
+            "t_capture_s": timestamps_list[local_i],
+            "selected_eye": fixed_eye,
+        }
+
+        if not ret or frame is None or global_i % stride != 0:
+            rows.append(_null(base_row))
+            continue
+
+        left, right = fm.extract_eyes(frame)
+        chosen = left if fixed_eye == "left" else right
+        geom = _efgf(left_eye=left, right_eye=right,
+                     selected_eye=fixed_eye, frame_w=w_frame, frame_h=h_frame)
+        head_pose = fm.get_head_pose_features() or {}
+        bwg = {**base_row, **geom, **head_pose}
+
+        if chosen is None:
+            rows.append({**bwg, "eye": fixed_eye, "pupil_x": None, "pupil_y": None,
+                         "pupil_x_norm": None, "pupil_y_norm": None,
+                         "eye_x0": None, "eye_y0": None, "eye_w": None, "eye_h": None,
+                         "pupil_u": None, "pupil_v": None,
+                         "default_conf_ok": 0, "conf": 0.0, "ok": 0})
+            continue
+
+        res = detector.detect(chosen.roi_bgr)
+        if res is None:
+            ew = int(max(0, chosen.x1 - chosen.x0))
+            eh = int(max(0, chosen.y1 - chosen.y0))
+            rows.append({**bwg, "eye": chosen.eye, "selected_eye": fixed_eye,
+                         "pupil_x": None, "pupil_y": None,
+                         "pupil_x_norm": None, "pupil_y_norm": None,
+                         "eye_x0": int(chosen.x0), "eye_y0": int(chosen.y0),
+                         "eye_w": ew, "eye_h": eh,
+                         "pupil_u": None, "pupil_v": None,
+                         "default_conf_ok": 0, "refined_conf_ok": 0,
+                         "detector_conf_raw": 0.0, "conf": 0.0, "ok": 0,
+                         "pupil_expected_x": None, "pupil_expected_y": None,
+                         "pupil_expected_u": None, "pupil_expected_v": None,
+                         "pupil_iris_offset_roi": None,
+                         "pupil_temporal_jump_roi": None, "pupil_openness_penalty": None})
+            continue
+
+        px = chosen.x0 + res.cx
+        py = chosen.y0 + res.cy
+        ew = max(1, chosen.x1 - chosen.x0)
+        eh = max(1, chosen.y1 - chosen.y0)
+        u = (px - chosen.x0) / ew
+        v = (py - chosen.y0) / eh
+        glint = _fgc(chosen.roi_bgr)
+        gu = float(glint[0] / ew) if glint is not None else None
+        gv = float(glint[1] / eh) if glint is not None else None
+        pack = (px, py, u, v, chosen.x0, chosen.y0, ew, eh, gu, gv,
+                float(u - gu) if gu is not None else None,
+                float(v - gv) if gv is not None else None)
+        cand = _score_detection_candidate(
+            eye_roi=chosen, res=res, pack=pack,
+            frame_w=w_frame, frame_h=h_frame, min_conf=min_conf,
+            prev_uv=last_good_uv.get(chosen.eye),
+        )
+        rok = int(bool(cand["accepted"]))
+        if rok:
+            last_good_uv[chosen.eye] = (float(u), float(v))
+
+        rows.append({
+            **bwg,
+            "eye": chosen.eye, "selected_eye": fixed_eye,
+            "pupil_x": float(px), "pupil_y": float(py),
+            "pupil_x_norm": float(px / w_frame), "pupil_y_norm": float(py / h_frame),
+            "eye_x0": int(chosen.x0), "eye_y0": int(chosen.y0),
+            "eye_w": int(ew), "eye_h": int(eh),
+            "pupil_u": float(u), "pupil_v": float(v),
+            "glint_u": gu, "glint_v": gv,
+            "pg_u": pack[10], "pg_v": pack[11],
+            "default_conf_ok": int(float(res.conf) >= min_conf),
+            "refined_conf_ok": rok,
+            "detector_conf_raw": float(res.conf),
+            "conf": float(cand["refined_conf"]), "ok": rok,
+            "pupil_expected_x": cand["expected_x"],
+            "pupil_expected_y": cand["expected_y"],
+            "pupil_expected_u": cand["expected_u"],
+            "pupil_expected_v": cand["expected_v"],
+            "pupil_iris_offset_roi": cand["iris_offset_roi"],
+            "pupil_temporal_jump_roi": cand["temporal_jump_roi"],
+            "pupil_openness_penalty": cand["openness_penalty"],
+        })
+
+    cap.release()
+    fm.close()
+    return rows
+
+
 def extract_pupil(
     session_dir: str | Path,
     min_conf: float = 0.25,
@@ -203,6 +361,9 @@ def extract_pupil(
     yolo_iou: float = 0.5,
     yolo_device: str = "cpu",
     yolo_half: bool = False,
+    stride: int = 1,
+    n_workers: int = 1,
+    l2cs_weights_path: Optional[str] = None,
     log: Optional[Callable[[str], None]] = None,
 ) -> Path:
     session_dir = Path(session_dir)
@@ -244,7 +405,8 @@ def extract_pupil(
     h_frame = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1)
 
     _log(
-        f"[Pupil] Processing frames={n} (video={n_video}, frames_csv={len(t)}) | "
+        f"[Pupil] Processing frames={n} stride={stride} "
+        f"(video={n_video}, frames_csv={len(t)}) | "
         f"eye_mode={eye_mode} | detector={detector_name}"
     )
 
@@ -282,14 +444,45 @@ def extract_pupil(
             yolo_half=yolo_half,
         )
 
-    for i in range(n):
+    # Load optional L2CS-Net gaze predictor (sequential path only).
+    _l2cs: Optional[object] = None
+    if l2cs_weights_path is not None:
+        try:
+            from eye_tracker.vision.l2cs_predictor import L2CSPredictor
+            _l2cs = L2CSPredictor(l2cs_weights_path)
+            _log(f"[Pupil] L2CS-Net loaded from {l2cs_weights_path}")
+        except Exception as exc:
+            _log(f"[Pupil] L2CS-Net load failed: {exc} — skipping")
+
+    # Parallel dispatch: split into chunks, process with N subprocesses.
+    # Falls back to sequential when n_workers <= 1 or eye_mode != "fixed".
+    # L2CS model is not picklable — always use sequential when L2CS is active.
+    _run_sequential = True
+    if n_workers > 1 and eye_mode == "fixed" and fixed_eye is not None and _l2cs is None:
+        cap.release()
+        fm.close()
+        out_rows = _run_pupil_parallel(
+            video_path=video_path, n=n,
+            frame_ids=frame_ids, t=t,
+            fixed_eye=fixed_eye, w_frame=w_frame, h_frame=h_frame,
+            min_conf=min_conf, stride=stride, n_workers=n_workers,
+            detector_name=detector_name,
+            yolo_weights_path=yolo_weights_path,
+            yolo_train_imgsz=yolo_train_imgsz,
+            yolo_conf=yolo_conf, yolo_iou=yolo_iou,
+            yolo_device=yolo_device, yolo_half=yolo_half,
+            log=_log,
+        )
+        _run_sequential = False
+
+    for i in range(n if _run_sequential else 0):
         ret, frame = cap.read()
         base_row = {
             "frame_id": frame_ids[i],
             "t_capture_s": t[i],
             "selected_eye": fixed_eye,
         }
-        if not ret or frame is None:
+        if not ret or frame is None or i % stride != 0:
             out_rows.append(
                 {
                     **base_row,
@@ -333,6 +526,13 @@ def extract_pupil(
             continue
 
         left, right = fm.extract_eyes(frame)
+        head_pose = fm.get_head_pose_features() or {}
+        if _l2cs is not None:
+            face_crop = fm.get_face_crop(frame)
+            l2cs_result = _l2cs.predict(face_crop) if face_crop is not None else None
+            if l2cs_result is not None:
+                head_pose["l2cs_gaze_yaw"] = l2cs_result[0]
+                head_pose["l2cs_gaze_pitch"] = l2cs_result[1]
         # helper: run detector on an eye roi
         def eval_eye(eye_roi):
             if eye_roi is None:
@@ -410,6 +610,7 @@ def extract_pupil(
         row_base_with_geometry = {
             **base_row,
             **geometry_features,
+            **head_pose,
         }
 
         if chosen_eye_roi is None:
@@ -507,8 +708,9 @@ def extract_pupil(
         if (i + 1) % 300 == 0:
             _log(f"[Pupil] {i+1}/{n} frames...")
 
-    cap.release()
-    fm.close()
+    if _run_sequential:
+        cap.release()
+        fm.close()
 
     out_path = session_dir / "pupil.csv"
     df_out = pd.DataFrame(out_rows)
@@ -520,6 +722,57 @@ def extract_pupil(
     _log(
         f"[Pupil] Wrote {out_path.name} | detected_frames={ok_count}/{n} | "
         f"default_conf_ok={conf_ok_count}/{n} | refined_conf_ok={refined_conf_ok_count}/{n} | "
-        f"selected_eye={selected_eye_text} | detector={detector_name}"
+        f"selected_eye={selected_eye_text} | detector={detector_name} | "
+        f"stride={stride} | workers={n_workers}"
     )
     return out_path
+
+
+# ---------------------------------------------------------------------------
+# Parallel helper
+# ---------------------------------------------------------------------------
+
+def _run_pupil_parallel(
+    *, video_path, n, frame_ids, t, fixed_eye, w_frame, h_frame,
+    min_conf, stride, n_workers, detector_name, yolo_weights_path,
+    yolo_train_imgsz, yolo_conf, yolo_iou, yolo_device, yolo_half, log,
+) -> list[dict]:
+    import math
+    from concurrent.futures import ProcessPoolExecutor
+
+    chunk_size = max(1, math.ceil(n / n_workers))
+    worker_args = []
+    for w in range(n_workers):
+        start = w * chunk_size
+        if start >= n:
+            break
+        end = min(start + chunk_size, n)
+        worker_args.append({
+            "video_path": str(video_path),
+            "start_frame": start,
+            "frame_ids": frame_ids[start:end],
+            "timestamps": t[start:end],
+            "stride": stride,
+            "fixed_eye": fixed_eye,
+            "w_frame": w_frame,
+            "h_frame": h_frame,
+            "min_conf": min_conf,
+            "detector_name": detector_name,
+            "yolo_weights_path": yolo_weights_path,
+            "yolo_train_imgsz": yolo_train_imgsz,
+            "yolo_conf": yolo_conf,
+            "yolo_iou": yolo_iou,
+            "yolo_device": yolo_device,
+            "yolo_half": yolo_half,
+        })
+
+    log(f"[Pupil] Launching {len(worker_args)} workers (chunk≈{chunk_size} frames each)...")
+
+    try:
+        with ProcessPoolExecutor(max_workers=len(worker_args)) as ex:
+            chunk_results = list(ex.map(_pupil_chunk_worker, worker_args))
+    except Exception as exc:
+        log(f"[Pupil] Parallel launch failed ({exc}), falling back to sequential per-chunk...")
+        chunk_results = [_pupil_chunk_worker(a) for a in worker_args]
+
+    return [row for chunk in chunk_results for row in chunk]

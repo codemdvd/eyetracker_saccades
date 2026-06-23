@@ -10,6 +10,7 @@ from typing import Optional
 import cv2
 import numpy as np
 import pandas as pd
+import torch
 
 from PySide6.QtCore import Qt, QThread, Signal, QPointF
 from PySide6.QtGui import (
@@ -66,8 +67,9 @@ class RealtimeTrackerConfig:
     fps: float = 220.0
     mirror: bool = True
     camera_backend: str = "daheng"
-    daheng_exposure: float = 5000.0
-    daheng_gain: float = 12.0
+    daheng_exposure: float = 2500.0
+    daheng_gain: float = 18.0
+    yolo_weights: str = ""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -89,14 +91,16 @@ class GazeScreenWidget(QWidget):
       • legend / no-data state
     """
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget] = None, large: bool = False) -> None:
         super().__init__(parent)
+        self._large = large
         self.setMinimumSize(380, 260)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.screen_w: int = 1920
         self.screen_h: int = 1080
         self.targets_df: Optional[pd.DataFrame] = None
+        self._status_text: str = ""
 
         self._trail: deque[tuple[float, float]] = deque(maxlen=TRAIL_LEN)
         self._current: Optional[tuple[float, float]] = None
@@ -109,6 +113,10 @@ class GazeScreenWidget(QWidget):
         if self.targets_df is not None and not self.targets_df.empty:
             self.screen_w = max(1, int(self.targets_df["screen_w"].iloc[0]))
             self.screen_h = max(1, int(self.targets_df["screen_h"].iloc[0]))
+        self.update()
+
+    def set_status(self, text: str) -> None:
+        self._status_text = text
         self.update()
 
     def update_gaze(self, pog_x: float, pog_y: float, pupil_ok: bool) -> None:
@@ -134,10 +142,11 @@ class GazeScreenWidget(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
 
         W, H = self.width(), self.height()
-        margin = 24
+        scale = 4 if self._large else 1
+        margin = 8 if self._large else 24
 
         # Background
-        p.fillRect(0, 0, W, H, QColor(30, 30, 35))
+        p.fillRect(0, 0, W, H, QColor(18, 18, 22) if self._large else QColor(30, 30, 35))
 
         # Screen area (proportional to actual screen aspect ratio)
         aspect = self.screen_w / max(self.screen_h, 1)
@@ -153,10 +162,11 @@ class GazeScreenWidget(QWidget):
         oy = margin + (area_h - draw_h) // 2
 
         # Screen background
-        p.fillRect(ox, oy, draw_w, draw_h, QColor(245, 245, 250))
+        bg_color = QColor(28, 28, 34) if self._large else QColor(245, 245, 250)
+        p.fillRect(ox, oy, draw_w, draw_h, bg_color)
 
         # Screen border
-        p.setPen(QPen(QColor(100, 130, 180), 2))
+        p.setPen(QPen(QColor(60, 90, 140) if self._large else QColor(100, 130, 180), 2))
         p.drawRect(ox, oy, draw_w, draw_h)
 
         def to_canvas(sx: float, sy: float) -> tuple[int, int]:
@@ -165,14 +175,15 @@ class GazeScreenWidget(QWidget):
             return cx, cy
 
         # Calibration targets
+        dot_r = 5 * scale
         if self.targets_df is not None:
             for _, row in self.targets_df.iterrows():
                 tx, ty = to_canvas(float(row["x_px"]), float(row["y_px"]))
                 phase = str(row.get("phase", "calib"))
-                color = QColor(60, 180, 60) if phase == "val" else QColor(160, 160, 170)
+                color = QColor(60, 180, 60, 180) if phase == "val" else QColor(80, 80, 100, 120)
                 p.setPen(QPen(color, 1))
                 p.setBrush(Qt.NoBrush)
-                p.drawEllipse(tx - 5, ty - 5, 10, 10)
+                p.drawEllipse(tx - dot_r, ty - dot_r, 2 * dot_r, 2 * dot_r)
 
         # Fading trail
         trail = list(self._trail)
@@ -182,35 +193,48 @@ class GazeScreenWidget(QWidget):
             cx, cy = to_canvas(sx, sy)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 200, 255, alpha))
-            r = max(2, int(4 * (i / max(n - 1, 1))))
+            r = max(2 * scale, int(4 * scale * (i / max(n - 1, 1))))
             p.drawEllipse(cx - r, cy - r, 2 * r, 2 * r)
 
         # Current gaze crosshair
         if self._current is not None:
             gx, gy = to_canvas(*self._current)
-            arm = 16
-            ring = 10
+            arm = 16 * scale
+            ring = 10 * scale
+            glow_w = 8 * scale
+            line_w = max(2, 2 * scale)
             # outer glow
-            p.setPen(QPen(QColor(0, 220, 255, 60), 8))
+            p.setPen(QPen(QColor(0, 220, 255, 50), glow_w))
             p.drawLine(gx - arm - 4, gy, gx + arm + 4, gy)
             p.drawLine(gx, gy - arm - 4, gx, gy + arm + 4)
             # main crosshair
-            p.setPen(QPen(QColor(0, 220, 255), 2))
+            p.setPen(QPen(QColor(0, 220, 255), line_w))
             p.drawLine(gx - arm, gy, gx - ring, gy)
             p.drawLine(gx + ring, gy, gx + arm, gy)
             p.drawLine(gx, gy - arm, gx, gy - ring)
             p.drawLine(gx, gy + ring, gx, gy + arm)
             # center circle
-            p.setPen(QPen(QColor(0, 220, 255), 2))
-            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(0, 220, 255), line_w))
+            p.setBrush(QColor(0, 220, 255, 40) if self._large else Qt.NoBrush)
             p.drawEllipse(gx - ring, gy - ring, 2 * ring, 2 * ring)
         else:
-            # No gaze: show dim message
-            p.setPen(QColor(160, 160, 170))
-            font = QFont("Arial", 10)
+            p.setPen(QColor(100, 100, 110))
+            font = QFont("Arial", 11 * scale)
             p.setFont(font)
             p.drawText(ox, oy, draw_w, draw_h, Qt.AlignCenter,
-                       "No gaze detected\n(low pupil confidence)")
+                       "No gaze\n(low pupil confidence)")
+
+        # Status overlay (large mode only)
+        if self._large and self._status_text:
+            p.setPen(QColor(80, 130, 180))
+            p.setFont(QFont("Arial", 14))
+            p.drawText(12, H - 10, self._status_text)
+
+        # ESC hint (large mode only)
+        if self._large:
+            p.setPen(QColor(60, 60, 70))
+            p.setFont(QFont("Arial", 12))
+            p.drawText(W - 130, H - 10, "ESC — закрыть")
 
         p.end()
 
@@ -336,6 +360,45 @@ class FullscreenHeatmapWindow(QWidget):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Fullscreen gaze overlay window
+# ─────────────────────────────────────────────────────────────────────────────
+
+class FullscreenGazeWindow(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("Gaze — Fullscreen")
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        self._view = GazeScreenWidget(large=True)
+        lay = QVBoxLayout()
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._view)
+        self.setLayout(lay)
+
+    def set_targets(self, df: Optional[pd.DataFrame]) -> None:
+        self._view.set_targets(df)
+
+    def update_gaze(self, pog_x: float, pog_y: float, pupil_ok: bool) -> None:
+        self._view.update_gaze(pog_x, pog_y, pupil_ok)
+
+    def set_status(self, text: str) -> None:
+        self._view.set_status(text)
+
+    def reset(self) -> None:
+        self._view.reset()
+
+    def open_fullscreen(self) -> None:
+        self.showFullScreen()
+        self.raise_()
+        self.activateWindow()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Escape:
+            self.close()
+        else:
+            super().keyPressEvent(event)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Worker thread
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -367,6 +430,8 @@ class RealtimeTrackerWorker(QThread):
         self._v_hist: deque[float] = deque(maxlen=self.smooth_window)
         self._disp_x = self._disp_y = self._disp_t = np.nan
 
+
+
         targets_path = session_dir / "targets.csv"
         self.targets_df: Optional[pd.DataFrame] = None
         if targets_path.exists():
@@ -378,7 +443,13 @@ class RealtimeTrackerWorker(QThread):
             self.screen_w, self.screen_h = 1920, 1080
 
         self.fm = FaceMeshEyeROI()
-        self.detector = create_pupil_detector("baseline")
+        _device = "cuda" if torch.cuda.is_available() else "cpu"
+        if cfg.yolo_weights and Path(cfg.yolo_weights).exists():
+            self.detector = create_pupil_detector(
+                "yolo", yolo_weights_path=cfg.yolo_weights, yolo_device=_device
+            )
+        else:
+            self.detector = create_pupil_detector("baseline")
 
     def stop(self) -> None:
         self._stop = True
@@ -576,6 +647,18 @@ QLineEdit, QComboBox {{
 """
 
 
+def _find_default_yolo_weights() -> str:
+    """Return path to best.pt if found next to this script, else empty string."""
+    base = Path(__file__).parent.parent  # project root
+    preferred = base / "runs" / "segment" / "pupil_seg_v2_multiuser" / "weights" / "best.pt"
+    if preferred.exists():
+        return str(preferred)
+    # fallback: any best.pt under runs/segment/
+    for p in sorted((base / "runs" / "segment").glob("*/weights/best.pt")):
+        return str(p)
+    return ""
+
+
 def _section_title(text: str) -> QLabel:
     lbl = QLabel(text.upper())
     lbl.setObjectName("section_title")
@@ -591,8 +674,8 @@ class RealtimeTrackerWindow(QWidget):
         height: int = 1080,
         fps: float = 220.0,
         camera_backend: str = "daheng",
-        daheng_exposure: float = 5000.0,
-        daheng_gain: float = 12.0,
+        daheng_exposure: float = 2500.0,
+        daheng_gain: float = 18.0,
     ) -> None:
         super().__init__()
         self.setWindowTitle("Realtime Eye Tracker")
@@ -600,6 +683,7 @@ class RealtimeTrackerWindow(QWidget):
 
         self.worker: Optional[RealtimeTrackerWorker] = None
         self._fullscreen_heatmap = FullscreenHeatmapWindow()
+        self._fullscreen_gaze = FullscreenGazeWindow()
 
         # ── Widgets ───────────────────────────────────────────────────────────
 
@@ -617,11 +701,13 @@ class RealtimeTrackerWindow(QWidget):
         self._btn_stop.setEnabled(False)
         self._btn_reset = QPushButton("↺  Reset Heatmap")
         self._btn_fullscreen = QPushButton("⛶  Fullscreen Heatmap")
+        self._btn_gaze_fs = QPushButton("👁  Fullscreen Gaze")
 
         self._btn_start.clicked.connect(self._start)
         self._btn_stop.clicked.connect(self._stop)
         self._btn_reset.clicked.connect(self._reset_heatmap)
         self._btn_fullscreen.clicked.connect(lambda: self._fullscreen_heatmap.open_fullscreen())
+        self._btn_gaze_fs.clicked.connect(lambda: self._fullscreen_gaze.open_fullscreen())
 
         # Status
         self._status_lbl = QLabel("Idle — load a calibrated session and press Start")
@@ -641,6 +727,12 @@ class RealtimeTrackerWindow(QWidget):
         self._h_edit = QLineEdit(str(height))
         self._exp_lbl = QLabel("Exposure (µs):")
         self._gain_lbl = QLabel("Gain (dB):")
+
+        # YOLO weights — auto-filled with finetune model if present
+        self._yolo_edit = QLineEdit(_find_default_yolo_weights())
+        self._yolo_edit.setPlaceholderText("(optional) path to best.pt — leave empty for baseline")
+        self._btn_yolo = QPushButton("Browse…")
+        self._btn_yolo.clicked.connect(self._pick_yolo)
 
         # Video label (eye camera feed)
         self._video_lbl = QLabel()
@@ -675,6 +767,7 @@ class RealtimeTrackerWindow(QWidget):
         ctrl_row.addSpacing(10)
         ctrl_row.addWidget(self._btn_reset)
         ctrl_row.addWidget(self._btn_fullscreen)
+        ctrl_row.addWidget(self._btn_gaze_fs)
         ctrl_row.addStretch(1)
 
         top_bar = QVBoxLayout()
@@ -696,6 +789,14 @@ class RealtimeTrackerWindow(QWidget):
         cam_form.addRow("FPS:", self._fps_edit)
         cam_form.addRow(self._exp_lbl, self._exp_edit)
         cam_form.addRow(self._gain_lbl, self._gain_edit)
+
+        yolo_row = QHBoxLayout()
+        yolo_row.addWidget(self._yolo_edit, stretch=1)
+        yolo_row.addWidget(self._btn_yolo)
+        yolo_widget = QWidget()
+        yolo_widget.setLayout(yolo_row)
+        cam_form.addRow("YOLO weights:", yolo_widget)
+
         cam_settings = QGroupBox("Camera Settings")
         cam_settings.setLayout(cam_form)
 
@@ -761,6 +862,13 @@ class RealtimeTrackerWindow(QWidget):
             self._session_edit.setText(folder)
             self._load_targets(Path(folder))
 
+    def _pick_yolo(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select YOLO weights", "", "PyTorch weights (*.pt)"
+        )
+        if path:
+            self._yolo_edit.setText(path)
+
     def _load_targets(self, session_dir: Path) -> None:
         tp = session_dir / "targets.csv"
         if not tp.exists():
@@ -769,6 +877,7 @@ class RealtimeTrackerWindow(QWidget):
         self._gaze_widget.set_targets(df)
         self._heatmap.set_targets(df)
         self._fullscreen_heatmap.set_targets(df)
+        self._fullscreen_gaze.set_targets(df)
 
     # ── Start / Stop ──────────────────────────────────────────────────────────
 
@@ -794,6 +903,7 @@ class RealtimeTrackerWindow(QWidget):
                 camera_backend=self._backend_box.currentText(),
                 daheng_exposure=float(self._exp_edit.text()),
                 daheng_gain=float(self._gain_edit.text()),
+                yolo_weights=self._yolo_edit.text().strip(),
             )
         except ValueError:
             QMessageBox.warning(self, "Bad input", "Invalid camera settings.")
@@ -831,6 +941,7 @@ class RealtimeTrackerWindow(QWidget):
         self._heatmap.reset()
         self._fullscreen_heatmap.reset()
         self._gaze_widget.reset()
+        self._fullscreen_gaze.reset()
 
     # ── Slots ─────────────────────────────────────────────────────────────────
 
@@ -842,6 +953,7 @@ class RealtimeTrackerWindow(QWidget):
 
     def _on_status(self, s: str) -> None:
         self._status_lbl.setText(s)
+        self._fullscreen_gaze.set_status(s)
 
     def _on_pog(self, payload: object) -> None:
         if not isinstance(payload, dict):
@@ -852,10 +964,12 @@ class RealtimeTrackerWindow(QWidget):
         self._gaze_widget.update_gaze(pog_x, pog_y, ok)
         self._heatmap.add_sample(pog_x, pog_y)
         self._fullscreen_heatmap.add_sample(pog_x, pog_y)
+        self._fullscreen_gaze.update_gaze(pog_x, pog_y, ok)
 
     def closeEvent(self, event) -> None:
         self._stop()
         self._fullscreen_heatmap.close()
+        self._fullscreen_gaze.close()
         event.accept()
 
 

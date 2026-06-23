@@ -33,7 +33,7 @@ def main() -> int:
     ap.add_argument("--screen-h", type=int, default=1600, help="Screen height (default: 1600).")
     ap.add_argument("--auto-screen", action="store_true", help="Auto-detect screen size (overrides --screen-w/--screen-h).")
 
-    ap.add_argument("--hold", type=float, default=1.2, help="Seconds per target (default: 1.2).")
+    ap.add_argument("--hold", type=float, default=4.0, help="Seconds per target (default: 4.0).")
     ap.add_argument("--inter", type=float, default=0.25, help="Seconds between targets (default: 0.25).")
     ap.add_argument("--radius", type=int, default=20, help="Target radius in pixels (default: 20).")
 

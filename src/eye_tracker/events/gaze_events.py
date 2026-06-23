@@ -6,6 +6,7 @@ from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
+from scipy.signal import savgol_filter
 
 from eye_tracker.analysis import build_quality_table, ensure_targets_phase, read_optional_csv
 
@@ -51,6 +52,15 @@ def _safe_nanmax(values: np.ndarray) -> float:
     return float(np.max(finite))
 
 
+def _split_by_time_gap(t: np.ndarray, max_gap_s: float = 1.0) -> list[np.ndarray]:
+    """Return index arrays splitting t into sub-runs wherever dt > max_gap_s."""
+    if len(t) == 0:
+        return []
+    dt = np.diff(t)
+    boundaries = np.where(dt > max_gap_s)[0] + 1
+    return np.split(np.arange(len(t)), boundaries)
+
+
 def _segment_pog_events(
     df_pog: pd.DataFrame,
     velocity_threshold_px_s: float,
@@ -58,6 +68,7 @@ def _segment_pog_events(
     min_saccade_ms: float,
     smooth_window: int = 5,
     min_saccade_amplitude_px: float = 0.0,
+    max_gap_s: float = 1.0,
 ) -> list[dict]:
     valid = (
         (pd.to_numeric(df_pog.get("ok"), errors="coerce").fillna(0).astype(int) == 1)
@@ -69,14 +80,21 @@ def _segment_pog_events(
     y_all = pd.to_numeric(df_pog.get("pog_y"), errors="coerce").to_numpy(dtype=np.float64)
     t_all = pd.to_numeric(df_pog.get("t_capture_s"), errors="coerce").to_numpy(dtype=np.float64)
 
+    valid_idx = np.where(valid)[0]
+    if len(valid_idx) < 2:
+        return []
+
+    x_v = x_all[valid_idx]
+    y_v = y_all[valid_idx]
+    t_v = t_all[valid_idx]
+
     events: list[dict] = []
-    for run_start, run_end in _contiguous_runs(valid):
-        idx = slice(run_start, run_end + 1)
-        x = x_all[idx]
-        y = y_all[idx]
-        t = t_all[idx]
-        if len(x) < 2:
+    for sub_idx in _split_by_time_gap(t_v, max_gap_s=max_gap_s):
+        if len(sub_idx) < 2:
             continue
+        x = x_v[sub_idx]
+        y = y_v[sub_idx]
+        t = t_v[sub_idx]
 
         x_sm = _rolling_median(x, smooth_window)
         y_sm = _rolling_median(y, smooth_window)
@@ -145,11 +163,43 @@ def _segment_pog_events(
     return events
 
 
+def _savgol_velocity(
+    u: np.ndarray, v: np.ndarray, t: np.ndarray, smooth_window_ms: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Velocity via Savitzky-Golay derivative at full temporal resolution.
+
+    Fits a degree-2 polynomial to a sliding window and returns its first
+    derivative (= velocity) at each sample. Preserves the original timestamps
+    so microsaccade timing is at the native recording fps, while suppressing
+    high-frequency estimation noise.
+    """
+    n = len(u)
+    if n < 5:
+        return np.full(n, np.nan, dtype=np.float64), np.full(n, np.nan, dtype=np.float64)
+
+    dt_med = float(np.median(np.diff(t))) if n > 1 else 1.0 / 215.0
+    if dt_med <= 0:
+        dt_med = 1.0 / 215.0
+
+    win = int(round(smooth_window_ms / 1000.0 / dt_med))
+    win = win | 1  # force odd
+    win = max(win, 5)
+    win = min(win, n if n % 2 == 1 else n - 1)
+    polyorder = min(2, win - 1)
+
+    vx = savgol_filter(u, window_length=win, polyorder=polyorder, deriv=1, delta=dt_med)
+    vy = savgol_filter(v, window_length=win, polyorder=polyorder, deriv=1, delta=dt_med)
+    return vx.astype(np.float64), vy.astype(np.float64)
+
+
 def _segment_microsaccades(
     df_quality: pd.DataFrame,
     velocity_lambda: float,
     min_duration_ms: float,
     max_amplitude_roi: float,
+    max_gap_s: float = 1.0,
+    smooth_window_ms: float = 40.0,
+    max_duration_ms: float = 100.0,
 ) -> list[dict]:
     valid = (
         (pd.to_numeric(df_quality.get("quality_ok"), errors="coerce").fillna(0).astype(int) == 1)
@@ -160,24 +210,23 @@ def _segment_microsaccades(
     v_all = pd.to_numeric(df_quality.get("pupil_v"), errors="coerce").to_numpy(dtype=np.float64)
     t_all = pd.to_numeric(df_quality.get("t_capture_s"), errors="coerce").to_numpy(dtype=np.float64)
 
+    valid_idx = np.where(valid)[0]
+    if len(valid_idx) < 5:
+        return []
+
+    u_v = u_all[valid_idx]
+    v_v = v_all[valid_idx]
+    t_v = t_all[valid_idx]
+
     events: list[dict] = []
-    for run_start, run_end in _contiguous_runs(valid):
-        idx = slice(run_start, run_end + 1)
-        u = u_all[idx]
-        v = v_all[idx]
-        t = t_all[idx]
-        if len(u) < 3:
+    for sub_idx in _split_by_time_gap(t_v, max_gap_s=max_gap_s):
+        if len(sub_idx) < 5:
             continue
+        u = u_v[sub_idx]
+        v = v_v[sub_idx]
+        t = t_v[sub_idx]
 
-        dt = np.diff(t)
-        good = dt > 1e-6
-        vx = np.full(len(dt), np.nan, dtype=np.float64)
-        vy = np.full(len(dt), np.nan, dtype=np.float64)
-        vx[good] = np.diff(u)[good] / dt[good]
-        vy[good] = np.diff(v)[good] / dt[good]
-
-        if np.isfinite(vx).sum() < 3 or np.isfinite(vy).sum() < 3:
-            continue
+        vx, vy = _savgol_velocity(u, v, t, smooth_window_ms)
 
         sig_x = 1.4826 * np.nanmedian(np.abs(vx - np.nanmedian(vx)))
         sig_y = 1.4826 * np.nanmedian(np.abs(vy - np.nanmedian(vy)))
@@ -186,18 +235,19 @@ def _segment_microsaccades(
 
         criterion = (vx / (velocity_lambda * sig_x)) ** 2 + (vy / (velocity_lambda * sig_y)) ** 2
         supra = np.nan_to_num(criterion, nan=0.0) > 1.0
-        supra = np.concatenate([[False], supra])
+
+        roi_speed = np.hypot(vx, vy)
 
         for local_start, local_end in _contiguous_runs(supra):
             duration_ms = (t[local_end] - t[local_start]) * 1000.0
             if duration_ms < float(min_duration_ms):
                 continue
+            if duration_ms > float(max_duration_ms):
+                continue
             amp_roi = float(np.hypot(u[local_end] - u[local_start], v[local_end] - v[local_start]))
             if amp_roi > float(max_amplitude_roi):
                 continue
-            roi_speed = np.hypot(vx, vy)
-            speed_slice = roi_speed[max(local_start - 1, 0) : max(local_end, 0)]
-            peak = _safe_nanmax(speed_slice)
+            peak = _safe_nanmax(roi_speed[local_start : local_end + 1])
             events.append(
                 {
                     "type": "microsaccade",
@@ -228,9 +278,11 @@ def extract_gaze_events(
     min_saccade_ms: float = 10.0,
     pog_smooth_window: int = 21,
     min_saccade_amplitude_px: float = 150.0,
-    microsaccade_lambda: float = 6.0,
+    microsaccade_lambda: float = 5.0,
     microsaccade_min_duration_ms: float = 8.0,
+    microsaccade_max_duration_ms: float = 100.0,
     microsaccade_max_amplitude_roi: float = 0.08,
+    microsaccade_smooth_window_ms: float = 40.0,
     min_conf: float = 0.30,
     log: Optional[Callable[[str], None]] = None,
 ) -> Path:
@@ -281,7 +333,9 @@ def extract_gaze_events(
             df_quality=df_quality,
             velocity_lambda=microsaccade_lambda,
             min_duration_ms=microsaccade_min_duration_ms,
+            max_duration_ms=microsaccade_max_duration_ms,
             max_amplitude_roi=microsaccade_max_amplitude_roi,
+            smooth_window_ms=microsaccade_smooth_window_ms,
         )
     )
 

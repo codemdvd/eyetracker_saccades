@@ -62,6 +62,91 @@ GLINT_GEOMETRY_FEATURE_COLUMNS = [
     "selected_eye_aspect_ratio",
 ]
 
+# Drift-robust: replaces absolute eye_center_x/y_norm with iris position relative to
+# eye corners (iris_rel_x/y). Both are computed in the ROI frame, so head translation
+# does not shift them — only the actual gaze direction does.
+DRIFT_ROBUST_FEATURE_COLUMNS = [
+    "pupil_u_smooth",
+    "pupil_v_smooth",
+    "selected_iris_rel_x",
+    "selected_iris_rel_y",
+    "interocular_dist_norm",
+    "eye_line_dy_norm",
+    "selected_eye_aspect_ratio",
+]
+
+# 4-feature compact set: allows degree=2 polynomial (15 terms) with Ridge regularization.
+# Combines YOLO pupil (absolute in ROI) with FaceMesh iris (relative to eye anatomy).
+PUPIL_IRIS_FEATURE_COLUMNS = [
+    "pupil_u_smooth",
+    "pupil_v_smooth",
+    "selected_iris_rel_x",
+    "selected_iris_rel_y",
+]
+
+# Head-pose-robust: adds explicit yaw/pitch terms so the linear model can
+# correct for residual head-rotation-induced pupil shifts.
+HEAD_ROBUST_FEATURE_COLUMNS = [
+    "pupil_u_smooth",
+    "pupil_v_smooth",
+    "selected_iris_rel_x",
+    "selected_iris_rel_y",
+    "head_yaw_norm",
+    "head_pitch_norm",
+    "interocular_dist_norm",
+    "eye_line_dy_norm",
+]
+
+# Hybrid + explicit head yaw/pitch: full hybrid feature set extended with
+# head-rotation correction terms. Best of both worlds.
+HYBRID_HEAD_FEATURE_COLUMNS = HYBRID_FEATURE_COLUMNS + [
+    "head_yaw_norm",
+    "head_pitch_norm",
+]
+
+# L2CS pretrained gaze angles combined with hybrid landmark features.
+# l2cs_gaze_yaw / l2cs_gaze_pitch are absolute gaze direction from a model
+# trained on 100K+ images — adds a strong person-independent prior.
+L2CS_HYBRID_FEATURE_COLUMNS = HYBRID_FEATURE_COLUMNS + [
+    "l2cs_gaze_yaw",
+    "l2cs_gaze_pitch",
+]
+
+# Everything: hybrid + head pose + L2CS. Uses Ridge to handle the 17-feature,
+# 16-target regime (barely over-determined — regularization keeps it stable).
+L2CS_HYBRID_HEAD_FEATURE_COLUMNS = HYBRID_FEATURE_COLUMNS + [
+    "head_yaw_norm",
+    "head_pitch_norm",
+    "l2cs_gaze_yaw",
+    "l2cs_gaze_pitch",
+]
+
+# Standalone L2CS: appearance-based only (2 features, degree=2 allowed).
+L2CS_ONLY_FEATURE_COLUMNS = [
+    "l2cs_gaze_yaw",
+    "l2cs_gaze_pitch",
+]
+
+# L2CS + pupil: minimal combination (4 features, degree=2 allowed).
+L2CS_BASIC_FEATURE_COLUMNS = [
+    "pupil_u_smooth",
+    "pupil_v_smooth",
+    "l2cs_gaze_yaw",
+    "l2cs_gaze_pitch",
+]
+
+# Compact 6-feature set for degree=2: pupil + iris-relative + L2CS angles.
+# Captures both geometric position and appearance gaze cues with enough
+# curvature terms (28 poly terms) to model peripheral non-linearity.
+L2CS_COMPACT_FEATURE_COLUMNS = [
+    "pupil_u_smooth",
+    "pupil_v_smooth",
+    "selected_iris_rel_x",
+    "selected_iris_rel_y",
+    "l2cs_gaze_yaw",
+    "l2cs_gaze_pitch",
+]
+
 
 def get_calibration_feature_columns(feature_set: str = "rich") -> list[str]:
     if feature_set == "basic":
@@ -78,11 +163,41 @@ def get_calibration_feature_columns(feature_set: str = "rich") -> list[str]:
         return list(GLINT_FEATURE_COLUMNS)
     if feature_set == "glint_geometry":
         return list(GLINT_GEOMETRY_FEATURE_COLUMNS)
+    if feature_set == "drift_robust":
+        return list(DRIFT_ROBUST_FEATURE_COLUMNS)
+    if feature_set == "pupil_iris":
+        return list(PUPIL_IRIS_FEATURE_COLUMNS)
+    if feature_set == "head_robust":
+        return list(HEAD_ROBUST_FEATURE_COLUMNS)
+    if feature_set == "hybrid_head":
+        return list(HYBRID_HEAD_FEATURE_COLUMNS)
+    if feature_set == "l2cs_hybrid":
+        return list(L2CS_HYBRID_FEATURE_COLUMNS)
+    if feature_set == "l2cs_hybrid_head":
+        return list(L2CS_HYBRID_HEAD_FEATURE_COLUMNS)
+    if feature_set == "l2cs_only":
+        return list(L2CS_ONLY_FEATURE_COLUMNS)
+    if feature_set == "l2cs_basic":
+        return list(L2CS_BASIC_FEATURE_COLUMNS)
+    if feature_set == "l2cs_compact":
+        return list(L2CS_COMPACT_FEATURE_COLUMNS)
     raise ValueError(f"Unsupported feature_set={feature_set!r}")
 
 
-def resolve_effective_degree(feature_columns: list[str], requested_degree: int) -> int:
-    if len(feature_columns) > 2 and int(requested_degree) > 1:
+def resolve_effective_degree(
+    feature_columns: list[str],
+    requested_degree: int,
+    n_calib_targets: int = 25,
+) -> int:
+    if int(requested_degree) <= 1:
+        return 1
+    n = len(feature_columns)
+    # Number of degree-2 polynomial terms: 1 + n + n*(n+1)/2
+    n_terms = 1 + n + n * (n + 1) // 2
+    # Allow degree=2 when calibration targets >= 60% of term count.
+    # Ridge regularisation handles mild under-determination; threshold of 0.6
+    # is empirically chosen as the point where Ridge gives stable solutions.
+    if n_calib_targets < n_terms * 0.6:
         return 1
     return int(requested_degree)
 

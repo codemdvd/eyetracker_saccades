@@ -17,12 +17,17 @@ def detect_blinks_from_ear(
     ear_threshold: float = 0.20,
     min_frames: int = 6,
     merge_gap_s: float = 0.05,
+    min_duration_ms: float = 80.0,
+    max_duration_ms: float = 800.0,
 ) -> List[BlinkEvent]:
     """
     Simple blink detector:
     - blink region = consecutive frames with ear < threshold
     - require at least min_frames duration
     - merge two blinks if the gap between them is small (merge_gap_s)
+    - filter to physiological blink range [min_duration_ms, max_duration_ms]
+      (min_frames=6 was designed for 30fps; at 200fps it allows 28ms events
+      that are sub-physiological — the duration filter removes these)
 
     t: timestamps per frame (seconds, monotonic)
     ear: per-frame EAR values, can contain None for missing face/landmarks
@@ -81,4 +86,6 @@ def detect_blinks_from_ear(
             merged.append(cur)
             cur = nxt
     merged.append(cur)
-    return merged
+
+    # Apply physiological duration filter
+    return [b for b in merged if min_duration_ms <= b.duration_ms <= max_duration_ms]

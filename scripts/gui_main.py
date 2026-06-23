@@ -280,7 +280,7 @@ class MainWindow(QWidget):
 
         default_weights = str(
             Path(__file__).parent.parent /
-            "runs/segment/pupil_seg_yolo11n_finetune/weights/best.pt"
+            "runs/segment/pupil_seg_v2_multiuser/weights/best.pt"
         )
         self.yolo_weights_edit = QLineEdit(default_weights)
         btn_browse_weights = QPushButton("...")
@@ -356,7 +356,7 @@ class MainWindow(QWidget):
         sess_row.addWidget(self.session_path)
         sess_row.addWidget(btn_pick_session)
 
-        self.hold_edit = QLineEdit("1.2")
+        self.hold_edit = QLineEdit("4.0")
         self.inter_edit = QLineEdit("0.25")
         self.radius_edit = QLineEdit("20")
 
@@ -375,7 +375,7 @@ class MainWindow(QWidget):
 
         default_weights = str(
             Path(__file__).parent.parent /
-            "runs/segment/pupil_seg_yolo11n_finetune/weights/best.pt"
+            "runs/segment/pupil_seg_v2_multiuser/weights/best.pt"
         )
         self.pipe_yolo_weights_edit = QLineEdit(default_weights)
         btn_browse_pipe_weights = QPushButton("...")
@@ -618,13 +618,16 @@ class MainWindow(QWidget):
     def _run_full_pipeline(self, session_dir: str, p: dict, log) -> None:
         log("[1/5] Extracting blinks...")
         extract_blinks(session_dir=session_dir, ear_threshold=p["ear_thr"],
-                       min_frames=p["min_frames"], save_ear=True, log=log)
+                       min_frames=p["min_frames"], save_ear=True,
+                       stride=1, n_workers=4, log=log)
         log("[2/5] Extracting pupil...")
         extract_pupil(
             session_dir=session_dir,
             min_conf=p["min_conf_pupil"],
             detector_name=p.get("detector", "baseline"),
             yolo_weights_path=p.get("yolo_weights") or None,
+            stride=1,
+            n_workers=4,
             log=log,
         )
         log("[3/5] Calibrating PoG...")
@@ -637,7 +640,7 @@ class MainWindow(QWidget):
 
     # ---------- Pipeline actions ----------
     def on_record_and_run(self):
-        out_root = self.sessions_root.text().strip() or "sessions"
+        out_root = self.sessions_root.text().strip() or str(Path(__file__).parent / "sessions")
         try:
             p = self._collect_params()
         except ValueError:

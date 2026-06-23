@@ -17,10 +17,24 @@ build/
 sessions/
 scripts/sessions/
 
-# Temporary debug images
+# Images (debug output and training datasets)
 *.png
+*.jpg
+*.jpeg
 left_roi_sample.png
 right_roi_sample.png
+
+# Documents
+*.pdf
+
+# YOLO training datasets
+TFM_seg*/
+
+# ROI export directories (regenerable via export_roi_dataset.py)
+roi_export*/
+
+# ML model weights
+models/
 
 # Thesis drafts (working documents, not source code)
 thesis_*.md
